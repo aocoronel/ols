@@ -255,7 +255,6 @@ call_map: map[string]proc(_: json.Value, _: RequestId, _: ^common.Config, _: ^Wr
 	"textDocument/signatureHelp"       = request_signature_help,
 	"textDocument/documentSymbol"      = request_document_symbols,
 	"textDocument/hover"               = request_hover,
-	"textDocument/documentLink"        = request_document_links,
 	"textDocument/rename"              = request_rename,
 	"textDocument/prepareRename"       = request_prepare_rename,
 	"textDocument/references"          = request_references,
@@ -1335,52 +1334,6 @@ request_hover :: proc(params: json.Value, id: RequestId, config: ^common.Config,
 		response := make_response_message(params = nil, id = id)
 		send_response(response, writer)
 	}
-
-	return .None
-}
-
-request_document_links :: proc(
-	params: json.Value,
-	id: RequestId,
-	config: ^common.Config,
-	writer: ^Writer,
-) -> common.Error {
-	if !config.enable_document_links {
-		links: []DocumentLink
-		response := make_response_message(params = links, id = id)
-
-		send_response(response, writer)
-		return .None
-	}
-
-	params_object, ok := params.(json.Object)
-
-	if !ok {
-		return .ParseError
-	}
-
-	link_params: DocumentLinkParams
-
-	if unmarshal(params, link_params, context.temp_allocator) != nil {
-		return .ParseError
-	}
-
-	document := document_get(link_params.textDocument.uri)
-
-	if document == nil {
-		return .InternalError
-	}
-
-	links: []DocumentLink
-	links, ok = get_document_links(document)
-
-	if !ok {
-		return .InternalError
-	}
-
-	response := make_response_message(params = links, id = id)
-
-	send_response(response, writer)
 
 	return .None
 }
