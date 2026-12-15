@@ -260,7 +260,6 @@ call_map: map[string]proc(_: json.Value, _: RequestId, _: ^common.Config, _: ^Wr
 	"textDocument/rename"              = request_rename,
 	"textDocument/prepareRename"       = request_prepare_rename,
 	"textDocument/references"          = request_references,
-	"textDocument/documentHighlight"   = request_highlights,
 	"window/progress"                  = request_noop,
 	"workspace/symbol"                 = request_workspace_symbols,
 	"workspace/didChangeConfiguration" = notification_workspace_did_change_configuration,
@@ -1535,49 +1534,6 @@ request_references :: proc(
 	}
 
 	response := make_response_message(params = locations, id = id)
-
-	send_response(response, writer)
-
-	return .None
-}
-
-request_highlights :: proc(
-	params: json.Value,
-	id: RequestId,
-	config: ^common.Config,
-	writer: ^Writer,
-) -> common.Error {
-	params_object, ok := params.(json.Object)
-
-	if !ok {
-		return .ParseError
-	}
-
-	highlight_param: HighlightParams
-
-	if unmarshal(params, highlight_param, context.temp_allocator) != nil {
-		return .ParseError
-	}
-
-	document := document_get(highlight_param.textDocument.uri)
-
-	if document == nil {
-		return .InternalError
-	}
-
-	locations: []common.Location
-	locations, ok = get_references(document, highlight_param.position, true)
-
-	if !ok {
-		return .InternalError
-	}
-
-	highlights := make([dynamic]DocumentHighlight, 0, context.temp_allocator)
-	for location in locations {
-		append(&highlights, DocumentHighlight{kind = .Text, range = location.range})
-	}
-
-	response := make_response_message(params = highlights[:], id = id)
 
 	send_response(response, writer)
 
