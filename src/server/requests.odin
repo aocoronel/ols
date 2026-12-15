@@ -255,7 +255,6 @@ call_map: map[string]proc(_: json.Value, _: RequestId, _: ^common.Config, _: ^Wr
 	"textDocument/signatureHelp"       = request_signature_help,
 	"textDocument/documentSymbol"      = request_document_symbols,
 	"textDocument/hover"               = request_hover,
-	"textDocument/formatting"          = request_format_document,
 	"textDocument/documentLink"        = request_document_links,
 	"textDocument/rename"              = request_rename,
 	"textDocument/prepareRename"       = request_prepare_rename,
@@ -1110,44 +1109,6 @@ request_signature_help :: proc(
 		send_response(response, writer)
 	}
 
-
-	return .None
-}
-
-request_format_document :: proc(
-	params: json.Value,
-	id: RequestId,
-	config: ^common.Config,
-	writer: ^Writer,
-) -> common.Error {
-	params_object, ok := params.(json.Object)
-
-	if !ok {
-		return .ParseError
-	}
-
-	format_params: DocumentFormattingParams
-
-	if unmarshal(params, format_params, context.temp_allocator) != nil {
-		return .ParseError
-	}
-
-	document := document_get(format_params.textDocument.uri)
-
-	if document == nil {
-		return .InternalError
-	}
-
-	edit: []TextEdit
-	edit, ok = get_complete_format(document, config)
-
-	if !ok {
-		return .InternalError
-	}
-
-	response := make_response_message(params = edit, id = id)
-
-	send_response(response, writer)
 
 	return .None
 }
