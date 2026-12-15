@@ -62,9 +62,9 @@ requests_mutex: sync.Mutex
 requests: [dynamic]Request
 deletings: [dynamic]Request
 
-request_sequence:                int
+request_sequence: int
 latest_document_change_sequence: int
-active_request_sequence:         int
+active_request_sequence: int
 
 thread_request_main :: proc(data: rawptr) {
 	spall.thread("request")
@@ -264,7 +264,6 @@ call_map: map[string]proc(_: json.Value, _: RequestId, _: ^common.Config, _: ^Wr
 	"textDocument/prepareRename"        = request_prepare_rename,
 	"textDocument/references"           = request_references,
 	"textDocument/documentHighlight"    = request_highlights,
-	"textDocument/codeAction"           = request_code_action,
 	"window/progress"                   = request_noop,
 	"workspace/symbol"                  = request_workspace_symbols,
 	"workspace/didChangeConfiguration"  = notification_workspace_did_change_configuration,
@@ -362,8 +361,11 @@ call :: proc(value: json.Value, id: RequestId, writer: ^Writer, config: ^common.
 	if !ok {
 		log.errorf("Failed to find method: %#v", root)
 		// nil id == notification - do not respond
-		if id != nil  {
-			response := make_response_message_error(id = id, error = ResponseError{code = .MethodNotFound, message = ""})
+		if id != nil {
+			response := make_response_message_error(
+				id = id,
+				error = ResponseError{code = .MethodNotFound, message = ""},
+			)
 			send_error(response, writer)
 		}
 		return
@@ -372,11 +374,11 @@ call :: proc(value: json.Value, id: RequestId, writer: ^Writer, config: ^common.
 	if fn, ok := call_map[method]; !ok {
 		// nil id == notification - do not respond
 		if id != nil {
-		response := make_response_message_error(
-			id = id,
-			error = ResponseError{code = .MethodNotFound, message = ""},
-		)
-		send_error(response, writer)
+			response := make_response_message_error(
+				id = id,
+				error = ResponseError{code = .MethodNotFound, message = ""},
+			)
+			send_error(response, writer)
 		}
 	} else {
 		params := root["params"]
@@ -432,7 +434,8 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 	config.enable_auto_import = ols_config.enable_auto_import.(bool) or_else config.enable_auto_import
 	config.enable_auto_import_skip_hidden_paths =
 		ols_config.enable_auto_import_skip_hidden_paths.(bool) or_else config.enable_auto_import_skip_hidden_paths
-	config.enable_add_import_to_bottom = ols_config.enable_add_import_to_bottom.(bool) or_else config.enable_add_import_to_bottom
+	config.enable_add_import_to_bottom =
+		ols_config.enable_add_import_to_bottom.(bool) or_else config.enable_add_import_to_bottom
 
 	config.enable_checker_only_saved =
 		ols_config.enable_checker_only_saved.(bool) or_else config.enable_checker_only_saved
@@ -440,8 +443,9 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 	config.enable_checker_workspace_diagnostics =
 		ols_config.enable_checker_workspace_diagnostics.(bool) or_else config.enable_checker_workspace_diagnostics
 
-	config.enable_checker_on_change = ols_config.enable_checker_on_change.(bool) or_else config.enable_checker_on_change
-	config.checker_on_change_delay  = ols_config.checker_on_change_delay.(int)   or_else config.checker_on_change_delay
+	config.enable_checker_on_change =
+		ols_config.enable_checker_on_change.(bool) or_else config.enable_checker_on_change
+	config.checker_on_change_delay = ols_config.checker_on_change_delay.(int) or_else config.checker_on_change_delay
 
 	config.enable_compiler_semantics =
 		ols_config.enable_compiler_semantics.(bool) or_else config.enable_compiler_semantics
@@ -878,7 +882,6 @@ request_initialize :: proc(
 				hoverProvider = config.enable_hover,
 				documentFormattingProvider = config.enable_format,
 				documentLinkProvider = {resolveProvider = false},
-				codeActionProvider = {resolveProvider = false, codeActionKinds = {"refactor.rewrite", "source.organizeImports"}},
 			},
 		},
 		id = id,
@@ -1768,42 +1771,6 @@ request_highlights :: proc(
 	}
 
 	response := make_response_message(params = highlights[:], id = id)
-
-	send_response(response, writer)
-
-	return .None
-}
-
-request_code_action :: proc(
-	params: json.Value,
-	id: RequestId,
-	config: ^common.Config,
-	writer: ^Writer,
-) -> common.Error {
-	params_object, ok := params.(json.Object)
-
-	if !ok {
-		return .ParseError
-	}
-
-	code_action_params: CodeActionParams
-
-	if unmarshal(params, code_action_params, context.temp_allocator) != nil {
-		return .ParseError
-	}
-
-	document := document_get(code_action_params.textDocument.uri)
-
-	if document == nil {
-		return .InternalError
-	}
-
-	code_actions: []CodeAction
-	code_actions, ok = get_code_actions(document, code_action_params.context_, code_action_params.range, config)
-	if !ok {
-		return .InternalError
-	}
-	response := make_response_message(params = code_actions, id = id)
 
 	send_response(response, writer)
 
