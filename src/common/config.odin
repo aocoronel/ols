@@ -47,8 +47,6 @@ Config :: struct {
 	enable_procedure_snippet:                bool,
 	enable_checker_only_saved:               bool,
 	enable_checker_workspace_diagnostics:    bool,
-	enable_checker_on_change:                bool,
-	checker_on_change_delay:                 int, // in milliseconds
 	enable_compiler_semantics:               bool,
 	enable_fade_untaken_when_branches:       bool,
 	enable_auto_import:                      bool,
@@ -66,9 +64,6 @@ Config :: struct {
 	file_log:                                bool,
 	odin_command:                            string,
 	odin_root_override:                      string,
-	checker_args:                            string,
-	checker_targets:                         []string,
-	checker_skip_packages:                   map[string]struct{},
 	completion_exclude_attributes:           map[string]struct{},
 	client_name:                             string,
 	profile:                                 ConfigProfile,

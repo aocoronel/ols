@@ -442,10 +442,6 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 	config.enable_checker_workspace_diagnostics =
 		ols_config.enable_checker_workspace_diagnostics.(bool) or_else config.enable_checker_workspace_diagnostics
 
-	config.enable_checker_on_change =
-		ols_config.enable_checker_on_change.(bool) or_else config.enable_checker_on_change
-	config.checker_on_change_delay = ols_config.checker_on_change_delay.(int) or_else config.checker_on_change_delay
-
 	config.enable_compiler_semantics =
 		ols_config.enable_compiler_semantics.(bool) or_else config.enable_compiler_semantics
 
@@ -469,23 +465,6 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 		config.odin_root_override, allocated = common.resolve_home_dir(config.odin_root_override)
 		if !allocated {
 			config.odin_root_override = strings.clone(config.odin_root_override, context.allocator)
-		}
-	}
-
-	if ols_config.checker_args != "" {
-		config.checker_args = strings.clone(ols_config.checker_args, context.allocator)
-	}
-
-	if len(ols_config.checker_skip_packages) > 0 {
-		if config.checker_skip_packages == nil {
-			config.checker_skip_packages = make(map[string]struct{}, context.allocator)
-		}
-		for pkg in ols_config.checker_skip_packages {
-			full_path := pkg
-			if !filepath.is_abs(full_path) {
-				full_path = path.join({uri.path, pkg}, context.allocator)
-			}
-			config.checker_skip_packages[full_path] = {}
 		}
 	}
 
@@ -534,8 +513,6 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 	if config.profile.arch == "" {
 		config.profile.arch = fmt.aprint(ODIN_ARCH)
 	}
-
-	config.checker_targets = slice.clone(ols_config.checker_targets, context.allocator)
 
 	config.enable_inlay_hints_params =
 		ols_config.enable_inlay_hints_params.(bool) or_else config.enable_inlay_hints_params
@@ -759,13 +736,10 @@ request_initialize :: proc(
 	config.verbose = false
 	config.file_log = false
 	config.odin_command = ""
-	config.checker_args = ""
 	config.enable_fake_method = false
 	config.enable_procedure_snippet = true
 	config.enable_checker_only_saved = true
 	config.enable_checker_workspace_diagnostics = false
-	config.enable_checker_on_change = false
-	config.checker_on_change_delay = 400
 	config.enable_compiler_semantics = false
 	config.enable_fade_untaken_when_branches = true
 	config.enable_auto_import = true
@@ -974,9 +948,6 @@ request_initialized :: proc(
 	config: ^common.Config,
 	writer: ^Writer,
 ) -> common.Error {
-	if config.enable_checker_workspace_diagnostics {
-		queue_check_request(.Workspace, {}, config)
-	}
 	return .None
 }
 
@@ -1241,14 +1212,11 @@ notification_did_open :: proc(
 			for workspace in config.workspace_folders {
 				uri := common.parse_uri(workspace.uri, context.temp_allocator) or_continue
 				if strings.has_prefix(key, fmt.tprintf("%s/", strings.trim_right(semantics_key(uri.path), "/"))) {
-					queue_check_request(.Saved, document.fullpath, config)
 					break
 				}
 			}
 		}
 	}
-
-	check_unused_imports(document, config)
 
 	push_diagnostics(writer)
 
@@ -1281,22 +1249,6 @@ notification_did_change :: proc(
 		writer,
 	); err != .None {
 		return err
-	}
-
-	if config.enable_unused_imports_on_change {
-		document := document_get(change_params.textDocument.uri)
-		if document != nil {
-			check_unused_imports(document, config)
-		}
-		push_diagnostics(writer)
-	}
-
-	if config.enable_checker_on_change {
-		document := document_get(change_params.textDocument.uri)
-		if document != nil {
-			queue_check_request(.Changed, document.fullpath, config)
-		}
-		document_release(document)
 	}
 
 	return .None
@@ -1363,15 +1315,6 @@ notification_did_save :: proc(
 	}
 
 	corrected_uri := common.create_uri(fullpath, context.temp_allocator)
-
-	// NOTE(bill): we queue first so that the check runes whilst unused imports are found
-	// Meaning it can resolve the whole file still
-	queue_check_request(.Saved, corrected_uri.path, config)
-
-	document := document_get(save_params.textDocument.uri)
-	if document != nil && (!config.enable_compiler_semantics || !sync.atomic_load(&semantics_store.loaded)) {
-		check_unused_imports(document, config)
-	}
 
 	push_diagnostics(writer)
 
@@ -1815,10 +1758,6 @@ notification_did_change_watched_files :: proc(
 		find_all_package_aliases(config)
 	}
 
-	if config.enable_checker_workspace_diagnostics {
-		queue_check_request(.Workspace, {}, config)
-	}
-
 	return .None
 }
 
@@ -1852,10 +1791,6 @@ notification_workspace_did_change_configuration :: proc(
 		resolve_default_collections(config, uri)
 	}
 	refresh_package_aliases_if_hidden_paths_changed(previous_skip_hidden_paths, config)
-
-	if config.enable_checker_workspace_diagnostics {
-		queue_check_request(.Workspace, {}, config)
-	}
 
 	return .None
 }

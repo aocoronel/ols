@@ -62,9 +62,6 @@ run :: proc(reader: ^server.Reader, writer: ^server.Writer) {
 	}
 
 	context.logger = logger^
-	server.create_and_start_check_worker(writer)
-	defer server.stop_check_worker()
-
 
 	for common.config.running {
 		if common.config.verbose {
@@ -94,7 +91,7 @@ run :: proc(reader: ^server.Reader, writer: ^server.Writer) {
 	/*
     for key, value in tracking_allocator.allocation_map {
         log.errorf("%v: Leaked %v bytes\n", value.location, value.size)
-    }	
+    }
 	*/
 }
 
@@ -112,12 +109,12 @@ main :: proc() {
 	writer := server.make_writer(os_write, cast(rawptr)os.stdout)
 
 	/*
-	fh, err := os.open("log.txt", os.O_RDWR|os.O_CREATE) 
-	
+	fh, err := os.open("log.txt", os.O_RDWR|os.O_CREATE)
+
 	if err != os.ERROR_NONE {
 		return
 	}
-	
+
 	context.logger = log.create_file_logger(fh, log.Level.Info)
 	*/
 

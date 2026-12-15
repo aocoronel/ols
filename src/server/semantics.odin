@@ -17,11 +17,11 @@ import "src:common"
 Semantics_Store :: struct {
 	mutex:            sync.Mutex,
 	files:            map[string]Semantics_File, // by `semantics_key`
-	covers_workspace: bool,                      // a workspace check has been loaded in full, so no workspace file is missing
-	unparsed:         map[string]string,         // by `semantics_key`: the files of checked packages that were not parsed, e.g. for other targets or tests
+	covers_workspace: bool, // a workspace check has been loaded in full, so no workspace file is missing
+	unparsed:         map[string]string, // by `semantics_key`: the files of checked packages that were not parsed, e.g. for other targets or tests
 
-	loaded:           bool,
-	refresh:          bool, // atomic: a check has loaded since the main thread last refreshed from it
+	loaded:  bool,
+	refresh: bool, // atomic: a check has loaded since the main thread last refreshed from it
 }
 
 Semantics_File :: struct {
@@ -83,191 +83,17 @@ semantics_key :: proc(path: string, allocator := context.temp_allocator) -> stri
 	}
 }
 
-load_semantics :: proc(paths: []string, buffers: []Check_Buffer, workspace: bool) {
-	destroy_semantics_export :: proc(export: ^Semantics_Export) {
-		virtual.arena_destroy(&export.arena)
-		free(export, runtime.heap_allocator())
-	}
-
-
-	if len(paths) == 0 {
-		return
-	}
-	start := time.now()
-
-	versions := make(map[string]Maybe(int), len(buffers), context.temp_allocator)
-	sessions := make(map[string]u64, len(buffers), context.temp_allocator)
-	texts := make(map[string][]u8, len(buffers), context.temp_allocator)
-	for b in buffers {
-		versions[semantics_key(b.path)] = b.version
-		sessions[semantics_key(b.path)] = b.session
-		texts[semantics_key(b.path)] = b.text
-	}
-
-	loaded := 0
-	loaded_all := true
-	for path in paths {
-		data, err := os.read_entire_file(path, context.temp_allocator)
-		if err != nil {
-			loaded_all = false
-			continue
-		}
-
-		export := new(Semantics_Export, runtime.heap_allocator())
-		if aerr := virtual.arena_init_growing(&export.arena); aerr != nil {
-			log.errorf("Failed to make an arena for the semantics in %q: %v", path, aerr)
-			free(export, runtime.heap_allocator())
-			continue
-		}
-
-		if uerr := tf.unmarshal_semantics(data, &export.semantics, virtual.arena_allocator(&export.arena)); uerr != nil {
-			log.errorf("Failed to load the semantics in %q: %v", path, uerr)
-			destroy_semantics_export(export)
-			loaded_all = false
-			continue
-		}
-
-		modified := make([]time.Time, len(export.semantics.exported), context.temp_allocator)
-		for exported, i in export.semantics.exported {
-			modified[i], _ = os.modification_time_by_path(export.semantics.files[exported.file])
-		}
-
-
-		exported_keys := make(map[string]bool, len(export.semantics.exported), context.temp_allocator)
-		dirs          := make(map[string]bool, 16, context.temp_allocator)
-
-		for exported in export.semantics.exported {
-			exported_path := export.semantics.files[exported.file]
-			exported_keys[semantics_key(exported_path)] = true
-			if slash := strings.last_index_byte(exported_path, '/'); slash >= 0 {
-				dirs[exported_path[:slash]] = true
-			}
-		}
-
-		unparsed := make([dynamic]string, context.temp_allocator)
-		for dir in dirs {
-			infos := os.read_all_directory_by_path(dir, context.temp_allocator) or_continue
-
-			for info in infos {
-				file_path := fmt.tprintf("%s/%s", dir, info.name)
-				if info.type == .Regular &&
-				   strings.has_suffix(info.name, ".odin") &&
-				   !exported_keys[semantics_key(file_path)] {
-					append(&unparsed, file_path)
-				}
-			}
-		}
-
-		sync.mutex_lock(&semantics_store.mutex)
-		if semantics_store.files == nil {
-			semantics_store.files = make(map[string]Semantics_File, 1024, runtime.heap_allocator())
-			semantics_store.unparsed = make(map[string]string, 64, runtime.heap_allocator())
-		}
-
-		stale := make([dynamic]string, context.temp_allocator)
-		for key, value in semantics_store.unparsed {
-			slash := strings.last_index_byte(value, '/')
-			if slash >= 0 && value[:slash] in dirs {
-				append(&stale, key)
-			}
-		}
-
-		for key in stale {
-			old_key, old_value := delete_key(&semantics_store.unparsed, key)
-			delete(old_key, runtime.heap_allocator())
-			delete(old_value, runtime.heap_allocator())
-		}
-
-		for file_path in unparsed {
-			key := semantics_key(file_path, runtime.heap_allocator())
-			semantics_store.unparsed[key] = strings.clone(file_path, runtime.heap_allocator())
-		}
-
-		for &exported, i in export.semantics.exported {
-			key := semantics_key(export.semantics.files[exported.file])
-
-			entry := &semantics_store.files[key]
-			if entry == nil {
-				owned := strings.clone(key, runtime.heap_allocator())
-				semantics_store.files[owned] = {}
-				entry = &semantics_store.files[owned]
-			} else {
-				entry.export.files -= 1
-				if entry.export.files == 0 {
-					destroy_semantics_export(entry.export)
-				}
-			}
-
-			entry^ = {
-				export   = export,
-				exported = &exported,
-				version  = versions[key],
-				session  = sessions[key],
-				modified = modified[i],
-			}
-			export.files += 1
-		}
-
-		if workspace && loaded_all && path == paths[len(paths) - 1] {
-			semantics_store.covers_workspace = true
-		}
-		sync.mutex_unlock(&semantics_store.mutex)
-
-		// fades the branches of `when` statements that were not taken, which are not checked
-		for exported in export.semantics.exported {
-			exported_path := export.semantics.files[exported.file]
-			uri := common.create_uri(exported_path, context.temp_allocator).uri
-			remove_diagnostics(.Inactive, uri)
-			if len(exported.inactive) == 0 || !common.config.enable_fade_untaken_when_branches {
-				continue
-			}
-
-			text, is_buffer := texts[semantics_key(exported_path)]
-			if !is_buffer {
-				text = os.read_entire_file(exported_path, context.temp_allocator) or_continue
-			}
-			for i := 0; i+1 < len(exported.inactive); i += 2 {
-				add_diagnostics(
-					.Inactive,
-					uri,
-					Diagnostic {
-						range = {
-							start = common.get_relative_token_position(int(exported.inactive[i]), text, 0),
-							end   = common.get_relative_token_position(int(exported.inactive[i+1]), text, 0),
-						},
-						severity = .Hint,
-						code     = "Inactive",
-						message  = "inactive `when` branch",
-						tags     = {.Unnecessary},
-					},
-				)
-			}
-		}
-
-		loaded += export.files
-		if export.files == 0 {
-			destroy_semantics_export(export)
-		}
-	}
-	log.infof("Loaded the semantics of %d files in %v", loaded, time.since(start))
-
-	if loaded > 0 {
-		sync.atomic_store(&semantics_store.loaded, true)
-		sync.atomic_store(&semantics_store.refresh, true)
-		sync.sema_post(&requests_semaphore)
-	}
-}
-
 semantics_refresh :: proc(config: ^common.Config, writer: ^Writer) {
-	for _, &document in document_storage.documents {
-		if document.client_owned {
-			check_unused_imports(&document, config, semantics_only = true)
-		}
-	}
 	push_diagnostics(writer)
 }
 
-semantics_unused_imports :: proc(document: ^Document, allocator := context.temp_allocator) -> (unused: []Package, ok: bool) {
+semantics_unused_imports :: proc(
+	document: ^Document,
+	allocator := context.temp_allocator,
+) -> (
+	unused: []Package,
+	ok: bool,
+) {
 	sync.mutex_guard(&semantics_store.mutex)
 	file := semantics_file_of(document)
 	if file == nil {
@@ -276,8 +102,8 @@ semantics_unused_imports :: proc(document: ^Document, allocator := context.temp_
 
 	s := &file.export.semantics
 	used := make(map[string]bool, 16, context.temp_allocator)
-	for i := 0; i+1 < len(file.exported.uses); i += 2 {
-		e := &s.entities[file.exported.uses[i+1]]
+	for i := 0; i + 1 < len(file.exported.uses); i += 2 {
+		e := &s.entities[file.exported.uses[i + 1]]
 		if e.kind == .Import {
 			used[e.name] = true
 		}
@@ -289,8 +115,8 @@ semantics_unused_imports :: proc(document: ^Document, allocator := context.temp_
 		if imp.base == "_" || used[imp.base] {
 			continue
 		}
-		for i := 0; i+1 < len(file.exported.inactive); i += 2 {
-			if contains_word(text[file.exported.inactive[i]:file.exported.inactive[i+1]], imp.base) {
+		for i := 0; i + 1 < len(file.exported.inactive); i += 2 {
+			if contains_word(text[file.exported.inactive[i]:file.exported.inactive[i + 1]], imp.base) {
 				continue imports
 			}
 		}
@@ -316,11 +142,7 @@ is_ident :: proc(c: u8) -> bool {
 	// TODO(bill): This is not technically correct because it's pretending anything non-ascii is correct
 	// but this is probably more than enough in practice
 	switch c {
-	case '_',
-	     0x80..=0xff,
-	     'a'..='z',
-	     'A'..='Z',
-	     '0'..='9':
+	case '_', 0x80 ..= 0xff, 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9':
 		return true
 	}
 	return false
@@ -337,9 +159,7 @@ semantics_entity_at :: proc(
 ) {
 	text := document.text[:document.used_text]
 	offset := common.get_absolute_position(position, text) or_return
-	if (offset >= len(text) || !is_ident(text[offset])) &&
-	   offset > 0 &&
-	   is_ident(text[offset - 1]) {
+	if (offset >= len(text) || !is_ident(text[offset])) && offset > 0 && is_ident(text[offset - 1]) {
 		offset -= 1
 	}
 
@@ -370,8 +190,7 @@ semantics_entity_at :: proc(
 		if e.file < 0 && len(idents) > 1 {
 			continue
 		}
-		if chosen != nil && (chosen.file   != e.file ||
-		                     chosen.offset != e.offset) {
+		if chosen != nil && (chosen.file != e.file || chosen.offset != e.offset) {
 			return
 		}
 		chosen = e
@@ -499,10 +318,12 @@ semantics_references :: proc(
 		}
 	}
 
-	current_key   := semantics_key(document.fullpath)
+	current_key := semantics_key(document.fullpath)
 	declaring_key := semantics_key(entity.path)
 
-	local := entity.pkg == "" && entity.kind in bit_set[tf.Entity_Kind]{.Parameter, .Variable, .Type, .Label, .Import, .Library}
+	local :=
+		entity.pkg == "" &&
+		entity.kind in bit_set[tf.Entity_Kind]{.Parameter, .Variable, .Type, .Label, .Import, .Library}
 
 	sync.mutex_guard(&semantics_store.mutex)
 	if !current_file_only && !local && !semantics_store.covers_workspace {
@@ -510,9 +331,9 @@ semantics_references :: proc(
 	}
 
 	declarations := make(map[^Semantics_Export][]bool, 16, context.temp_allocator)
-	result       := make([dynamic]common.Location,         context.temp_allocator)
-	offsets      := make([dynamic]int,                     context.temp_allocator)
-	ranges       := make([dynamic]common.Range,            context.temp_allocator)
+	result := make([dynamic]common.Location, context.temp_allocator)
+	offsets := make([dynamic]int, context.temp_allocator)
+	ranges := make([dynamic]common.Range, context.temp_allocator)
 
 	for key, &file in semantics_store.files {
 		if (current_file_only && key != current_key) || (local && key != declaring_key) {
@@ -524,14 +345,18 @@ semantics_references :: proc(
 		if !marked {
 			is_declaration = make([]bool, len(s.entities), context.temp_allocator)
 			for e, i in s.entities {
-				is_declaration[i] = e.offset == entity.offset && e.name == entity.name && e.file >= 0 && semantics_key(s.files[e.file]) == declaring_key
+				is_declaration[i] =
+					e.offset == entity.offset &&
+					e.name == entity.name &&
+					e.file >= 0 &&
+					semantics_key(s.files[e.file]) == declaring_key
 			}
 			declarations[file.export] = is_declaration
 		}
 
 		clear(&offsets)
-		for i := 0; i+1 < len(file.exported.uses); i += 2 {
-			if is_declaration[file.exported.uses[i+1]] {
+		for i := 0; i + 1 < len(file.exported.uses); i += 2 {
+			if is_declaration[file.exported.uses[i + 1]] {
 				append(&offsets, int(file.exported.uses[i]))
 			}
 		}
@@ -582,7 +407,9 @@ semantics_references :: proc(
 	}
 
 	// a declaration the checks did not export, such as one in `core`
-	if include_declaration && declaring_key not_in semantics_store.files && (!current_file_only || declaring_key == current_key) {
+	if include_declaration &&
+	   declaring_key not_in semantics_store.files &&
+	   (!current_file_only || declaring_key == current_key) {
 		text: []u8
 		if d, is_open := open[declaring_key]; is_open {
 			text = d.text[:d.used_text]
@@ -623,7 +450,7 @@ semantics_references :: proc(
 
 @(private = "file")
 contains_word :: proc(text, word: string) -> bool {
-	for start := 0; start < len(text); /**/ {
+	for start := 0; start < len(text);  /**/{
 		i := strings.index(text[start:], word)
 		if i < 0 {
 			return false
@@ -669,7 +496,10 @@ semantics_ranges :: proc(text: []u8, offsets: []int, name: string, ranges: ^[dyn
 			}
 			at += max(w, 1)
 		}
-		append(ranges, common.Range{start = position, end = {line = position.line, character = position.character + width}})
+		append(
+			ranges,
+			common.Range{start = position, end = {line = position.line, character = position.character + width}},
+		)
 	}
 }
 
@@ -683,7 +513,14 @@ semantics_file_of :: proc(document: ^Document) -> ^Semantics_File {
 }
 
 @(require_results)
-semantics_token :: proc(file: ^Semantics_File, offset: int) -> (type: SemanticTokenTypes, modifiers: SemanticTokenModifiers, ok: bool) {
+semantics_token :: proc(
+	file: ^Semantics_File,
+	offset: int,
+) -> (
+	type: SemanticTokenTypes,
+	modifiers: SemanticTokenModifiers,
+	ok: bool,
+) {
 	idents := tf.find_idents(file.exported.uses, offset)
 	if len(idents) == 0 {
 		idents = tf.find_idents(file.exported.definitions, offset)
