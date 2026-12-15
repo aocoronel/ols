@@ -241,31 +241,30 @@ read_and_parse_body :: proc(reader: ^Reader, header: Header) -> (json.Value, boo
 }
 
 call_map: map[string]proc(_: json.Value, _: RequestId, _: ^common.Config, _: ^Writer) -> common.Error = {
-	"initialize"                        = request_initialize,
-	"initialized"                       = request_initialized,
-	"shutdown"                          = request_shutdown,
-	"exit"                              = notification_exit,
-	"textDocument/didOpen"              = notification_did_open,
-	"textDocument/didChange"            = notification_did_change,
-	"textDocument/didClose"             = notification_did_close,
-	"textDocument/didSave"              = notification_did_save,
-	"textDocument/definition"           = request_definition,
-	"textDocument/typeDefinition"       = request_type_definition,
-	"textDocument/completion"           = request_completion,
-	"textDocument/signatureHelp"        = request_signature_help,
-	"textDocument/documentSymbol"       = request_document_symbols,
-	"textDocument/hover"                = request_hover,
-	"textDocument/formatting"           = request_format_document,
-	"textDocument/inlayHint"            = request_inlay_hint,
-	"textDocument/documentLink"         = request_document_links,
-	"textDocument/rename"               = request_rename,
-	"textDocument/prepareRename"        = request_prepare_rename,
-	"textDocument/references"           = request_references,
-	"textDocument/documentHighlight"    = request_highlights,
-	"window/progress"                   = request_noop,
-	"workspace/symbol"                  = request_workspace_symbols,
-	"workspace/didChangeConfiguration"  = notification_workspace_did_change_configuration,
-	"workspace/didChangeWatchedFiles"   = notification_did_change_watched_files,
+	"initialize"                       = request_initialize,
+	"initialized"                      = request_initialized,
+	"shutdown"                         = request_shutdown,
+	"exit"                             = notification_exit,
+	"textDocument/didOpen"             = notification_did_open,
+	"textDocument/didChange"           = notification_did_change,
+	"textDocument/didClose"            = notification_did_close,
+	"textDocument/didSave"             = notification_did_save,
+	"textDocument/definition"          = request_definition,
+	"textDocument/typeDefinition"      = request_type_definition,
+	"textDocument/completion"          = request_completion,
+	"textDocument/signatureHelp"       = request_signature_help,
+	"textDocument/documentSymbol"      = request_document_symbols,
+	"textDocument/hover"               = request_hover,
+	"textDocument/formatting"          = request_format_document,
+	"textDocument/documentLink"        = request_document_links,
+	"textDocument/rename"              = request_rename,
+	"textDocument/prepareRename"       = request_prepare_rename,
+	"textDocument/references"          = request_references,
+	"textDocument/documentHighlight"   = request_highlights,
+	"window/progress"                  = request_noop,
+	"workspace/symbol"                 = request_workspace_symbols,
+	"workspace/didChangeConfiguration" = notification_workspace_did_change_configuration,
+	"workspace/didChangeWatchedFiles"  = notification_did_change_watched_files,
 }
 
 notification_map: map[string]struct{} = {
@@ -1376,35 +1375,6 @@ request_hover :: proc(params: json.Value, id: RequestId, config: ^common.Config,
 		response := make_response_message(params = nil, id = id)
 		send_response(response, writer)
 	}
-
-	return .None
-}
-
-request_inlay_hint :: proc(
-	params: json.Value,
-	id: RequestId,
-	config: ^common.Config,
-	writer: ^Writer,
-) -> common.Error {
-
-	_, is_params_object := params.(json.Object)
-	if !is_params_object do return .ParseError
-
-	inlay_params: InlayParams
-	if unmarshal(params, inlay_params, context.temp_allocator) != nil {
-		return .ParseError
-	}
-
-	document := document_get(inlay_params.textDocument.uri)
-	if document == nil do return .InternalError
-
-	symbols := resolve_entire_file(document)
-
-	hints, hints_ok := get_inlay_hints(document, inlay_params.range, symbols, config)
-	if !hints_ok do return .InternalError
-
-	response := make_response_message(params = hints, id = id)
-	send_response(response, writer)
 
 	return .None
 }
