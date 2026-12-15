@@ -412,7 +412,6 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 		ols_config.enable_unused_imports_on_change.(bool) or_else config.enable_unused_imports_on_change
 	config.enable_procedure_context =
 		ols_config.enable_procedure_context.(bool) or_else config.enable_procedure_context
-	config.enable_snippets = ols_config.enable_snippets.(bool) or_else config.enable_snippets
 	config.enable_references = ols_config.enable_references.(bool) or_else config.enable_references
 	config.enable_document_highlights =
 		ols_config.enable_document_highlights.(bool) or_else config.enable_document_highlights
@@ -752,7 +751,6 @@ request_initialize :: proc(
 	config.enable_unused_imports_reporting = true
 	config.enable_unused_imports_on_change = false
 	config.enable_procedure_context = false
-	config.enable_snippets = false
 	config.enable_references = true
 	config.enable_document_highlights = true
 	config.enable_completion_matching = true
@@ -834,7 +832,6 @@ request_initialize :: proc(
 		initialize_params.capabilities.textDocument.completion.completionItem.insertReplaceSupport
 
 	client_snippet_supprot := initialize_params.capabilities.textDocument.completion.completionItem.snippetSupport
-	config.enable_snippets &= client_snippet_supprot
 	config.enable_fake_method &= client_snippet_supprot
 	config.enable_procedure_snippet &= client_snippet_supprot
 

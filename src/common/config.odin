@@ -12,7 +12,7 @@ ConfigProfile :: struct {
 StructFieldUnderscoreMeaning :: enum {
 	None,
 	Private_File,
-	Private_Package
+	Private_Package,
 }
 
 Config :: struct {
@@ -36,7 +36,6 @@ Config :: struct {
 	enable_inlay_hints_implicit_return:      bool,
 	enable_inlay_hints_optional_result:      bool,
 	enable_procedure_context:                bool,
-	enable_snippets:                         bool,
 	enable_references:                       bool,
 	enable_document_highlights:              bool,
 	enable_label_details:                    bool,
@@ -60,7 +59,7 @@ Config :: struct {
 	enable_comp_lit_signature_help:          bool,
 	enable_comp_lit_signature_help_use_docs: bool,
 	enable_code_action_invert_if:            bool,
-	struct_fields_underscore_visibility:	 StructFieldUnderscoreMeaning,
+	struct_fields_underscore_visibility:     StructFieldUnderscoreMeaning,
 	enable_parser_errors:                    bool,
 	enable_diagnostics:                      bool,
 	thread_count:                            int,

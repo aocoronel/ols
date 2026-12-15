@@ -199,7 +199,10 @@ get_objc_block_capture_target :: proc(
 	ast_context: ^AstContext,
 	call: ^ast.Call_Expr,
 	param_index: int,
-) -> (Symbol, bool) {
+) -> (
+	Symbol,
+	bool,
+) {
 	capture_count := len(call.args) - 1
 	if capture_count <= 0 || param_index >= capture_count {
 		return {}, false
@@ -431,18 +434,24 @@ convert_completion_results :: proc(
 
 		item.kind = symbol_type_to_completion_kind(result.symbol.type)
 
-		is_objc_method := completion_type == .Selector &&
-		   result.symbol.type == .Field && .ObjC in result.symbol.flags
+		is_objc_method := completion_type == .Selector && result.symbol.type == .Field && .ObjC in result.symbol.flags
 		is_objc_class_method := is_objc_method && .ObjCIsClassMethod in result.symbol.flags
-		is_objc_instance_method := is_objc_method && .ObjCIsClassMethod not_in result.symbol.flags &&
-		   is_arrow_selector_access(position_context)
+		is_objc_instance_method :=
+			is_objc_method &&
+			.ObjCIsClassMethod not_in result.symbol.flags &&
+			is_arrow_selector_access(position_context)
 		is_objc_selector_method := is_objc_class_method || is_objc_instance_method
-		if should_add_parens_snippet(position_context, config, is_objc_selector_method ? .Function : result.symbol.type) {
+		if should_add_parens_snippet(
+			position_context,
+			config,
+			is_objc_selector_method ? .Function : result.symbol.type,
+		) {
 			no_args := false
 			receiver_count := is_objc_instance_method ? 1 : 0
 			if proc_value, ok := result.symbol.value.(SymbolProcedureValue); is_objc_selector_method && ok {
 				no_args = get_proc_arg_count(proc_value) <= receiver_count
-			} else if group_value, ok := result.symbol.value.(SymbolProcedureGroupValue); is_objc_selector_method && ok {
+			} else if group_value, ok := result.symbol.value.(SymbolProcedureGroupValue);
+			   is_objc_selector_method && ok {
 				if group, ok := group_value.group.derived.(^ast.Proc_Group); ok && len(group.args) > 0 {
 					no_args = true
 					for member_expr in group.args {
@@ -518,9 +527,17 @@ add_completion_text_edits :: proc(
 get_completion_edit_ranges :: proc(
 	position_context: ^DocumentPositionContext,
 	position: common.Position,
-) -> (insert, replace: common.Range) {
-	insert = { start = position, end = position}
-	replace = { start = position, end = position}
+) -> (
+	insert, replace: common.Range,
+) {
+	insert = {
+		start = position,
+		end   = position,
+	}
+	replace = {
+		start = position,
+		end   = position,
+	}
 
 	src := transmute([]u8)position_context.file.src
 	cursor := position_context.position
@@ -547,12 +564,16 @@ get_completion_edit_ranges :: proc(
 	return insert, replace
 }
 
-should_add_parens_snippet :: proc(position_context: ^DocumentPositionContext, config: ^common.Config, result_type: SymbolType) -> bool{
+should_add_parens_snippet :: proc(
+	position_context: ^DocumentPositionContext,
+	config: ^common.Config,
+	result_type: SymbolType,
+) -> bool {
 	if result_type != .Function {
 		return false
 	}
 
-	if !config.enable_procedure_snippet || !config.enable_snippets {
+	if !config.enable_procedure_snippet {
 		return false
 	}
 
@@ -941,7 +962,7 @@ get_comp_lit_completion :: proc(
 				}
 
 				if is_struct_field_hidden(name, symbol, ast_context, config) do continue
-				
+
 				set_ast_package_set_scoped(ast_context, symbol.pkg)
 
 				if resolved, ok := resolve_type_expression(ast_context, v.types[i]); ok {
@@ -976,7 +997,7 @@ get_comp_lit_completion :: proc(
 		case SymbolFixedArrayValue:
 			symbol := resolve_type_expression(ast_context, v.len) or_break
 			enum_value := symbol.value.(SymbolEnumValue) or_break
-			append_enum_completion_items(enum_value, ast_context, position_context, results, dot_before_label=true)
+			append_enum_completion_items(enum_value, ast_context, position_context, results, dot_before_label = true)
 			return false
 		}
 		return get_identifier_completion(ast_context, position_context, results, config)
@@ -1251,7 +1272,10 @@ get_selector_completion :: proc(
 			for using_index in v.usings {
 				using_type := resolve_type_expression(ast_context, v.types[using_index]) or_continue
 				if .ObjC not_in using_type.flags do continue
-				key := ObjcStructKey{pkg = using_type.pkg, name = using_type.name}
+				key := ObjcStructKey {
+					pkg  = using_type.pkg,
+					name = using_type.name,
+				}
 				if previous, seen := nearest_usings[key]; seen {
 					if previous == using_index do continue
 					depth := 0
@@ -1324,7 +1348,9 @@ get_selector_completion :: proc(
 				}
 
 				construct_struct_field_symbol(&symbol, selector.name, v, i)
-				result := CompletionResult{symbol = symbol}
+				result := CompletionResult {
+					symbol = symbol,
+				}
 				if is_objc_ivar {
 					// Keep ivars ahead of methods regardless of package scoring.
 					result.score = 2
@@ -1583,7 +1609,8 @@ get_implicit_completion :: proc(
 	//value decl infer a : My_Enum = .*
 	if position_context.value_decl != nil && position_context.value_decl.type != nil {
 
-		if enum_value, unwrapped_super_enum, is_enum := unwrap_enum(ast_context, position_context.value_decl.type); is_enum {
+		if enum_value, unwrapped_super_enum, is_enum := unwrap_enum(ast_context, position_context.value_decl.type);
+		   is_enum {
 			append_enum_completion_items(enum_value, ast_context, position_context, results, unwrapped_super_enum)
 			return is_incomplete
 		}
@@ -1625,7 +1652,8 @@ get_implicit_completion :: proc(
 			}
 		}
 
-		if enum_value, unwrapped_super_enum, is_enum := unwrap_enum(ast_context, position_context.switch_stmt.cond); is_enum {
+		if enum_value, unwrapped_super_enum, is_enum := unwrap_enum(ast_context, position_context.switch_stmt.cond);
+		   is_enum {
 			append_enum_completion_items(enum_value, ast_context, position_context, results, unwrapped_super_enum)
 			return is_incomplete
 		}
@@ -1650,7 +1678,11 @@ get_implicit_completion :: proc(
 	//infer bitset and enums based on the identifier comp_lit, i.e. a := My_Struct { my_ident = . }
 	infer_bitset_enum: if position_context.comp_lit != nil && position_context.parent_comp_lit != nil {
 		symbol := resolve_comp_literal(ast_context, position_context) or_break infer_bitset_enum
-		comp_symbol := resolve_implicit_selector_comp_literal(ast_context, position_context, symbol) or_break infer_bitset_enum
+		comp_symbol := resolve_implicit_selector_comp_literal(
+			ast_context,
+			position_context,
+			symbol,
+		) or_break infer_bitset_enum
 
 		if enum_value, is_enum := comp_symbol.value.(SymbolEnumValue); is_enum {
 			for _, i in enum_value.names {
@@ -1658,8 +1690,7 @@ get_implicit_completion :: proc(
 				append(results, CompletionResult{completion_item = item})
 			}
 			return is_incomplete
-		}
-		else if enum_value, is_bitset := unwrap_bitset(ast_context, comp_symbol); is_bitset {
+		} else if enum_value, is_bitset := unwrap_bitset(ast_context, comp_symbol); is_bitset {
 			append_enum_completion_items(enum_value, ast_context, position_context, results)
 			return is_incomplete
 		}
@@ -1681,7 +1712,13 @@ get_implicit_completion :: proc(
 
 			if context_node != nil && enum_node != nil {
 				if enum_value, unwrapped_super_enum, ok := unwrap_enum(ast_context, enum_node); ok {
-					append_enum_completion_items(enum_value, ast_context, position_context, results, unwrapped_super_enum)
+					append_enum_completion_items(
+						enum_value,
+						ast_context,
+						position_context,
+						results,
+						unwrapped_super_enum,
+					)
 					return is_incomplete
 				}
 			}
@@ -1799,7 +1836,13 @@ get_implicit_completion :: proc(
 					}
 
 					if enum_value, unwrapped_super_enum, ok := unwrap_enum(ast_context, type); ok {
-						append_enum_completion_items(enum_value, ast_context, position_context, results, unwrapped_super_enum)
+						append_enum_completion_items(
+							enum_value,
+							ast_context,
+							position_context,
+							results,
+							unwrapped_super_enum,
+						)
 						return is_incomplete
 					}
 					if bitset_symbol, ok := resolve_type_expression(ast_context, type); ok {
@@ -1814,14 +1857,26 @@ get_implicit_completion :: proc(
 				case SymbolStructValue:
 					if type, ok := get_field_list_type_at_index(v.poly.list, parameter_index); ok {
 						if enum_value, unwrapped_super_enum, ok := unwrap_enum(ast_context, type); ok {
-							append_enum_completion_items(enum_value, ast_context, position_context, results, unwrapped_super_enum)
+							append_enum_completion_items(
+								enum_value,
+								ast_context,
+								position_context,
+								results,
+								unwrapped_super_enum,
+							)
 						}
 					}
 					return is_incomplete
 				case SymbolUnionValue:
 					if type, ok := get_field_list_type_at_index(v.poly.list, parameter_index); ok {
 						if enum_value, unwrapped_super_enum, ok := unwrap_enum(ast_context, type); ok {
-							append_enum_completion_items(enum_value, ast_context, position_context, results, unwrapped_super_enum)
+							append_enum_completion_items(
+								enum_value,
+								ast_context,
+								position_context,
+								results,
+								unwrapped_super_enum,
+							)
 						}
 					}
 					return is_incomplete
@@ -2143,17 +2198,6 @@ get_identifier_completion :: proc(
 		}
 	}
 
-	if config.enable_snippets {
-		for k, v in snippets {
-			if score, ok := common.fuzzy_match(matcher, k); ok == 1 {
-				symbol := Symbol {
-					name = k,
-				}
-				append(results, CompletionResult{score = score * 1.1, snippet = v, symbol = symbol})
-			}
-		}
-	}
-
 	for _, label in ast_context.labels {
 		symbol := make_symbol_label_from_ast(ast_context, label)
 		append(results, CompletionResult{symbol = symbol})
@@ -2192,10 +2236,7 @@ get_package_completion :: proc(
 
 		if colon_index + 1 < len(without_quotes) {
 			absolute_path, _ = filepath.join(
-				elems = {
-					config.collections[c],
-					filepath.dir(without_quotes[colon_index + 1:]),
-				},
+				elems = {config.collections[c], filepath.dir(without_quotes[colon_index + 1:])},
 				allocator = context.temp_allocator,
 			)
 		} else {
@@ -2458,7 +2499,7 @@ append_non_imported_packages :: proc(
 			if !found {
 				pkg_decl := ast_context.file.pkg_decl
 
-				import_edit : TextEdit
+				import_edit: TextEdit
 
 				if config.enable_add_import_to_bottom {
 					most_bottom_line, is_import := find_most_bottom_line_number(ast_context)
@@ -2504,13 +2545,13 @@ append_non_imported_packages :: proc(
 	}
 }
 
-append_enum_completion_items :: proc (
-	enum_value:           SymbolEnumValue,
-	ast_context:          ^AstContext,
-	position_context:     ^DocumentPositionContext,
-	results:              ^[dynamic]CompletionResult,
+append_enum_completion_items :: proc(
+	enum_value: SymbolEnumValue,
+	ast_context: ^AstContext,
+	position_context: ^DocumentPositionContext,
+	results: ^[dynamic]CompletionResult,
 	unwrapped_super_enum: bool = false,
-	dot_before_label:     bool = false,
+	dot_before_label: bool = false,
 ) {
 	for name, i in enum_value.names {
 		if position_context.comp_lit != nil && field_exists_in_comp_lit(position_context.comp_lit, name) {
@@ -2909,13 +2950,21 @@ append_magic_union_completion :: proc(
 	}
 }
 
-is_struct_field_hidden :: proc(name: string, selector: Symbol, ast_context: ^AstContext, config: ^common.Config) -> bool {
+is_struct_field_hidden :: proc(
+	name: string,
+	selector: Symbol,
+	ast_context: ^AstContext,
+	config: ^common.Config,
+) -> bool {
 	if strings.starts_with(name, "_") {
 		switch config.struct_fields_underscore_visibility {
-			case .None: {}
-			case .Private_Package: if ast_context.document_package != selector.pkg do return true
-			case .Private_File: if ast_context.uri != selector.uri do return true
-			
+		case .None:
+			{}
+		case .Private_Package:
+			if ast_context.document_package != selector.pkg do return true
+		case .Private_File:
+			if ast_context.uri != selector.uri do return true
+
 		}
 	}
 
