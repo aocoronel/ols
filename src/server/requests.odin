@@ -254,8 +254,6 @@ call_map: map[string]proc(_: json.Value, _: RequestId, _: ^common.Config, _: ^Wr
 	"textDocument/completion"           = request_completion,
 	"textDocument/signatureHelp"        = request_signature_help,
 	"textDocument/documentSymbol"       = request_document_symbols,
-	"textDocument/semanticTokens/full"  = request_semantic_token_full,
-	"textDocument/semanticTokens/range" = request_semantic_token_range,
 	"textDocument/hover"                = request_hover,
 	"textDocument/formatting"           = request_format_document,
 	"textDocument/inlayHint"            = request_inlay_hint,
@@ -816,8 +814,6 @@ request_initialize :: proc(
 	signatureTriggerCharacters := []string{"(", ","}
 	signatureRetriggerCharacters := []string{","}
 
-	semantic_range_support := initialize_params.capabilities.textDocument.semanticTokens.requests.range
-
 	response := make_response_message(
 		params = ResponseInitializeParams {
 			capabilities = ServerCapabilities {
@@ -836,14 +832,6 @@ request_initialize :: proc(
 				signatureHelpProvider = SignatureHelpOptions {
 					triggerCharacters = signatureTriggerCharacters,
 					retriggerCharacters = signatureRetriggerCharacters,
-				},
-				semanticTokensProvider = SemanticTokensOptions {
-					range = config.enable_semantic_tokens && semantic_range_support,
-					full = config.enable_semantic_tokens,
-					legend = SemanticTokensLegend {
-						tokenTypes = semantic_token_type_names,
-						tokenModifiers = semantic_token_modifier_names,
-					},
 				},
 				inlayHintProvider = (config.enable_inlay_hints_params ||
 					config.enable_inlay_hints_default_params ||
@@ -1317,97 +1305,6 @@ notification_did_save :: proc(
 	corrected_uri := common.create_uri(fullpath, context.temp_allocator)
 
 	push_diagnostics(writer)
-
-	return .None
-}
-
-request_semantic_token_full :: proc(
-	params: json.Value,
-	id: RequestId,
-	config: ^common.Config,
-	writer: ^Writer,
-) -> common.Error {
-	params_object, ok := params.(json.Object)
-
-	if !ok {
-		return .ParseError
-	}
-
-	semantic_params: SemanticTokensParams
-
-	if unmarshal(params, semantic_params, context.temp_allocator) != nil {
-		return .ParseError
-	}
-
-	document := document_get(semantic_params.textDocument.uri)
-
-	if document == nil {
-		return .InternalError
-	}
-
-	range := common.Range {
-		start = common.Position{line = 0},
-		end = common.Position{line = 9000000}, //should be enough
-	}
-
-	tokens_params: SemanticTokensResponseParams
-
-	if config.enable_semantic_tokens {
-		symbols, completed := resolve_entire_file_cancellable(document, semantic_tokens_request_is_stale)
-		if !completed {
-			return .RequestCancelled
-		}
-
-		tokens := get_semantic_tokens(document, range, symbols)
-		tokens_params = semantic_tokens_to_response_params(tokens)
-	}
-
-	response := make_response_message(params = tokens_params, id = id)
-
-	send_response(response, writer)
-
-	return .None
-}
-
-request_semantic_token_range :: proc(
-	params: json.Value,
-	id: RequestId,
-	config: ^common.Config,
-	writer: ^Writer,
-) -> common.Error {
-	params_object, ok := params.(json.Object)
-
-	if !ok {
-		return .None
-	}
-
-	semantic_params: SemanticTokensRangeParams
-
-	if unmarshal(params, semantic_params, context.temp_allocator) != nil {
-		return .None
-	}
-
-	document := document_get(semantic_params.textDocument.uri)
-
-	if document == nil {
-		return .InternalError
-	}
-
-	tokens_params: SemanticTokensResponseParams
-
-	if config.enable_semantic_tokens {
-		symbols, completed := resolve_entire_file_cancellable(document, semantic_tokens_request_is_stale)
-		if !completed {
-			return .RequestCancelled
-		}
-
-		tokens := get_semantic_tokens(document, semantic_params.range, symbols)
-		tokens_params = semantic_tokens_to_response_params(tokens)
-	}
-
-	response := make_response_message(params = tokens_params, id = id)
-
-	send_response(response, writer)
 
 	return .None
 }

@@ -23,7 +23,6 @@ ResponseParams :: union {
 	CompletionList,
 	SignatureHelp,
 	[]DocumentSymbol,
-	SemanticTokensResponseParams,
 	Hover,
 	[]TextEdit,
 	[]InlayHint,
@@ -136,7 +135,6 @@ ServerCapabilities :: struct {
 	typeDefinitionProvider:     bool,
 	completionProvider:         CompletionOptions,
 	signatureHelpProvider:      SignatureHelpOptions,
-	semanticTokensProvider:     SemanticTokensOptions,
 	documentSymbolProvider:     bool,
 	hoverProvider:              bool,
 	documentFormattingProvider: bool,
@@ -189,7 +187,6 @@ TextDocumentClientCapabilities :: struct {
 	hover:          HoverClientCapabilities,
 	signatureHelp:  SignatureHelpClientCapabilities,
 	documentSymbol: DocumentSymbolClientCapabilities,
-	semanticTokens: SemanticTokensClientCapabilities,
 }
 
 StaleRequestSupport :: struct {
