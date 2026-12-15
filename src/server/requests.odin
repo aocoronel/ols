@@ -278,10 +278,6 @@ consume_requests :: proc(config: ^common.Config, writer: ^Writer) -> bool {
 	temp_requests := make([dynamic]Request, 0, context.allocator)
 	defer delete(temp_requests)
 
-	if sync.atomic_exchange(&semantics_store.refresh, false) && config.enable_compiler_semantics {
-		semantics_refresh(config, writer)
-	}
-
 	sync.mutex_lock(&requests_mutex)
 
 	for d in deletings {
@@ -387,60 +383,8 @@ call :: proc(value: json.Value, id: RequestId, writer: ^Writer, config: ^common.
 }
 
 read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfig, uri: common.Uri) {
-	if v, ok := ols_config.enable_parser_errors.(bool); ok {
-		config.enable_parser_errors = v
-	} else if v, ok := ols_config.disable_parser_errors.(bool); ok {
-		config.enable_parser_errors = !v
-	}
-	config.enable_diagnostics = ols_config.enable_diagnostics.(bool) or_else config.enable_diagnostics
-	config.thread_count = ols_config.thread_pool_count.(int) or_else config.thread_count
-	config.enable_document_symbols = ols_config.enable_document_symbols.(bool) or_else config.enable_document_symbols
-	config.enable_completions = ols_config.enable_completions.(bool) or_else config.enable_completions
-	config.enable_format = ols_config.enable_format.(bool) or_else config.enable_format
-	config.enable_hover = ols_config.enable_hover.(bool) or_else config.enable_hover
-	config.enable_hover_layout = ols_config.enable_hover_layout.(bool) or_else config.enable_hover_layout
-	config.enable_semantic_tokens = ols_config.enable_semantic_tokens.(bool) or_else config.enable_semantic_tokens
-	config.enable_unused_imports_reporting =
-		ols_config.enable_unused_imports_reporting.(bool) or_else config.enable_unused_imports_reporting
-	config.enable_unused_imports_on_change =
-		ols_config.enable_unused_imports_on_change.(bool) or_else config.enable_unused_imports_on_change
-	config.enable_procedure_context =
-		ols_config.enable_procedure_context.(bool) or_else config.enable_procedure_context
-	config.enable_references = ols_config.enable_references.(bool) or_else config.enable_references
-	config.enable_document_highlights =
-		ols_config.enable_document_highlights.(bool) or_else config.enable_document_highlights
-	config.enable_completion_matching =
-		ols_config.enable_completion_matching.(bool) or_else config.enable_completion_matching
-	config.enable_document_links = ols_config.enable_document_links.(bool) or_else config.enable_document_links
-	config.enable_comp_lit_signature_help =
-		ols_config.enable_comp_lit_signature_help.(bool) or_else config.enable_comp_lit_signature_help
-	config.enable_comp_lit_signature_help_use_docs =
-		ols_config.enable_comp_lit_signature_help_use_docs.(bool) or_else config.enable_comp_lit_signature_help_use_docs
-	config.enable_code_action_invert_if =
-		ols_config.enable_code_action_invert_if.(bool) or_else config.enable_code_action_invert_if
 	config.verbose = ols_config.verbose.(bool) or_else config.verbose
 	config.file_log = ols_config.file_log.(bool) or_else config.file_log
-
-	config.enable_procedure_snippet =
-		ols_config.enable_procedure_snippet.(bool) or_else config.enable_procedure_snippet
-
-	config.enable_auto_import = ols_config.enable_auto_import.(bool) or_else config.enable_auto_import
-	config.enable_auto_import_skip_hidden_paths =
-		ols_config.enable_auto_import_skip_hidden_paths.(bool) or_else config.enable_auto_import_skip_hidden_paths
-	config.enable_add_import_to_bottom =
-		ols_config.enable_add_import_to_bottom.(bool) or_else config.enable_add_import_to_bottom
-
-	config.enable_checker_only_saved =
-		ols_config.enable_checker_only_saved.(bool) or_else config.enable_checker_only_saved
-
-	config.enable_checker_workspace_diagnostics =
-		ols_config.enable_checker_workspace_diagnostics.(bool) or_else config.enable_checker_workspace_diagnostics
-
-	config.enable_compiler_semantics =
-		ols_config.enable_compiler_semantics.(bool) or_else config.enable_compiler_semantics
-
-	config.enable_fade_untaken_when_branches =
-		ols_config.enable_fade_untaken_when_branches.(bool) or_else config.enable_fade_untaken_when_branches
 
 	if ols_config.odin_command != "" {
 		config.odin_command = strings.clone(ols_config.odin_command, context.temp_allocator)
@@ -469,12 +413,6 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 		for name in ols_config.completion_exclude_attributes {
 			config.completion_exclude_attributes[strings.clone(name, context.allocator)] = {}
 		}
-	}
-
-	if ols_config.struct_fields_underscore_visibility == "file" {
-		config.struct_fields_underscore_visibility = .Private_File
-	} else if ols_config.struct_fields_underscore_visibility == "package" {
-		config.struct_fields_underscore_visibility = .Private_Package
 	}
 
 	for profile in ols_config.profiles {
@@ -507,19 +445,6 @@ read_ols_initialize_options :: proc(config: ^common.Config, ols_config: OlsConfi
 	if config.profile.arch == "" {
 		config.profile.arch = fmt.aprint(ODIN_ARCH)
 	}
-
-	config.enable_inlay_hints_params =
-		ols_config.enable_inlay_hints_params.(bool) or_else config.enable_inlay_hints_params
-	config.enable_inlay_hints_default_params =
-		ols_config.enable_inlay_hints_default_params.(bool) or_else config.enable_inlay_hints_default_params
-	config.enable_inlay_hints_implicit_return =
-		ols_config.enable_inlay_hints_implicit_return.(bool) or_else config.enable_inlay_hints_implicit_return
-	config.enable_inlay_hints_optional_result =
-		ols_config.enable_inlay_hints_optional_result.(bool) or_else config.enable_inlay_hints_optional_result
-
-	config.enable_fake_method = ols_config.enable_fake_methods.(bool) or_else config.enable_fake_method
-	config.enable_overload_resolution =
-		ols_config.enable_overload_resolution.(bool) or_else config.enable_overload_resolution
 
 	// Delete overriding collections.
 	for it in ols_config.collections {
@@ -702,42 +627,26 @@ request_initialize :: proc(
 		append(&config.workspace_folders, workspace)
 	}
 
-	config.enable_hover = true
-	config.enable_hover_layout = false
-	config.enable_format = true
-
-	config.enable_inlay_hints_params = false
-	config.enable_inlay_hints_default_params = false
-	config.enable_inlay_hints_implicit_return = false
-
-	config.enable_parser_errors = true
-	config.enable_diagnostics = true
-	config.thread_count = 2
-	config.enable_document_symbols = true
-	config.enable_completions = true
-	config.enable_format = true
-	config.enable_hover = true
-	config.enable_hover_layout = false
-	config.enable_semantic_tokens = false
-	config.enable_unused_imports_reporting = true
-	config.enable_unused_imports_on_change = false
-	config.enable_procedure_context = false
-	config.enable_references = true
-	config.enable_document_highlights = true
-	config.enable_completion_matching = true
-	config.enable_document_links = true
-	config.enable_comp_lit_signature_help = false
 	config.verbose = false
 	config.file_log = false
 	config.odin_command = ""
-	config.enable_fake_method = false
-	config.enable_procedure_snippet = true
-	config.enable_checker_only_saved = true
-	config.enable_checker_workspace_diagnostics = false
-	config.enable_compiler_semantics = false
-	config.enable_fade_untaken_when_branches = true
+
+	config.enable_add_import_to_bottom = true
 	config.enable_auto_import = true
 	config.enable_auto_import_skip_hidden_paths = true
+	config.enable_comp_lit_signature_help = true
+	config.enable_comp_lit_signature_help_use_docs = true
+	config.enable_completion_matching = true
+	config.enable_completions = true
+	config.enable_document_symbols = true
+	config.enable_fake_method = true
+	config.enable_hover = true
+	config.enable_hover_layout = true
+	config.enable_label_details = true
+	config.enable_overload_resolution = true
+	config.enable_procedure_context = true
+	config.enable_references = true
+	config.enable_std_references = true
 
 	read_ols_config :: proc(file: string, config: ^common.Config, uri: common.Uri) -> (ok: bool) {
 		data, err := os.read_entire_file(file, context.temp_allocator)
@@ -801,7 +710,6 @@ request_initialize :: proc(
 
 	client_snippet_supprot := initialize_params.capabilities.textDocument.completion.completionItem.snippetSupport
 	config.enable_fake_method &= client_snippet_supprot
-	config.enable_procedure_snippet &= client_snippet_supprot
 
 	config.signature_offset_support =
 		initialize_params.capabilities.textDocument.signatureHelp.signatureInformation.parameterInformation.labelOffsetSupport
@@ -817,7 +725,7 @@ request_initialize :: proc(
 				renameProvider = RenameOptions{prepareProvider = true},
 				workspaceSymbolProvider = true,
 				referencesProvider = config.enable_references,
-				documentHighlightProvider = config.enable_document_highlights,
+				documentHighlightProvider = false,
 				definitionProvider = true,
 				typeDefinitionProvider = true,
 				completionProvider = CompletionOptions {
@@ -829,13 +737,10 @@ request_initialize :: proc(
 					triggerCharacters = signatureTriggerCharacters,
 					retriggerCharacters = signatureRetriggerCharacters,
 				},
-				inlayHintProvider = (config.enable_inlay_hints_params ||
-					config.enable_inlay_hints_default_params ||
-					config.enable_inlay_hints_implicit_return ||
-					config.enable_inlay_hints_optional_result),
+				inlayHintProvider = false,
 				documentSymbolProvider = config.enable_document_symbols,
 				hoverProvider = config.enable_hover,
-				documentFormattingProvider = config.enable_format,
+				documentFormattingProvider = false,
 				documentLinkProvider = {resolveProvider = false},
 			},
 		},
@@ -1148,24 +1053,6 @@ notification_did_open :: proc(
 		document.version = open_params.textDocument.version
 	}
 
-	if document != nil && config.enable_compiler_semantics {
-		// a workspace file is checked when opened, so the compiler's semantics are there before the first save
-		sync.mutex_lock(&semantics_store.mutex)
-		checked := semantics_file_of(document) != nil
-		sync.mutex_unlock(&semantics_store.mutex)
-		if !checked {
-			key := semantics_key(document.fullpath)
-			for workspace in config.workspace_folders {
-				uri := common.parse_uri(workspace.uri, context.temp_allocator) or_continue
-				if strings.has_prefix(key, fmt.tprintf("%s/", strings.trim_right(semantics_key(uri.path), "/"))) {
-					break
-				}
-			}
-		}
-	}
-
-	push_diagnostics(writer)
-
 	return .None
 }
 
@@ -1261,8 +1148,6 @@ notification_did_save :: proc(
 	}
 
 	corrected_uri := common.create_uri(fullpath, context.temp_allocator)
-
-	push_diagnostics(writer)
 
 	return .None
 }

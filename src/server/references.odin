@@ -289,10 +289,10 @@ resolve_references :: proc(
 	}
 
 	when !ODIN_TEST {
-	for workspace in common.config.workspace_folders {
-		uri, _ := common.parse_uri(workspace.uri, context.temp_allocator)
-		common.search_for_odin_files(uri.path, document.fullpath, dir_blacklist, &fullpaths)
-	}
+		for workspace in common.config.workspace_folders {
+			uri, _ := common.parse_uri(workspace.uri, context.temp_allocator)
+			common.search_for_odin_files(uri.path, document.fullpath, dir_blacklist, &fullpaths)
+		}
 	}
 
 	reset_ast_context(ast_context)
@@ -382,7 +382,12 @@ resolve_references :: proc(
 		}
 
 		if in_pkg || symbol.pkg == document.package_name {
-			symbols_and_nodes := resolve_entire_file_for_references(&document, context.allocator, resolve_flag, target_name)
+			symbols_and_nodes := resolve_entire_file_for_references(
+				&document,
+				context.allocator,
+				resolve_flag,
+				target_name,
+			)
 			for k, v in symbols_and_nodes {
 				if strings.equal_fold(v.symbol.uri, symbol.uri) && v.symbol.range == symbol.range {
 					node_uri := common.create_uri(v.node.pos.file, ast_context.allocator)
@@ -420,12 +425,6 @@ get_references :: proc(
 	[]common.Location,
 	bool,
 ) {
-	if common.config.enable_compiler_semantics {
-		if locations, ok := semantics_references(document, position, current_file_only, include_declaration); ok {
-			return locations, true
-		}
-	}
-
 	ast_context := make_ast_context(
 		document.ast,
 		document.imports,

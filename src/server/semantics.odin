@@ -83,48 +83,6 @@ semantics_key :: proc(path: string, allocator := context.temp_allocator) -> stri
 	}
 }
 
-semantics_refresh :: proc(config: ^common.Config, writer: ^Writer) {
-	push_diagnostics(writer)
-}
-
-semantics_unused_imports :: proc(
-	document: ^Document,
-	allocator := context.temp_allocator,
-) -> (
-	unused: []Package,
-	ok: bool,
-) {
-	sync.mutex_guard(&semantics_store.mutex)
-	file := semantics_file_of(document)
-	if file == nil {
-		return
-	}
-
-	s := &file.export.semantics
-	used := make(map[string]bool, 16, context.temp_allocator)
-	for i := 0; i + 1 < len(file.exported.uses); i += 2 {
-		e := &s.entities[file.exported.uses[i + 1]]
-		if e.kind == .Import {
-			used[e.name] = true
-		}
-	}
-
-	text := string(document.text[:document.used_text])
-	result := make([dynamic]Package, allocator)
-	imports: for imp in document.imports {
-		if imp.base == "_" || used[imp.base] {
-			continue
-		}
-		for i := 0; i + 1 < len(file.exported.inactive); i += 2 {
-			if contains_word(text[file.exported.inactive[i]:file.exported.inactive[i + 1]], imp.base) {
-				continue imports
-			}
-		}
-		append(&result, imp)
-	}
-	return result[:], true
-}
-
 Semantic_Entity :: struct {
 	name:   string,
 	kind:   tf.Entity_Kind,

@@ -58,11 +58,6 @@ get_hover_information :: proc(
 	if valid {
 		return hover, valid, ok
 	}
-	if config.enable_compiler_semantics {
-		if entity, start, found := semantics_entity_at(document, position); found {
-			return semantics_hover(document, entity, start, config), true, true
-		}
-	}
 	return hover, valid, ok
 }
 
@@ -246,7 +241,12 @@ resolve_hover_information :: proc(
 											construct_struct_field_symbol(&symbol, name, value, index)
 											build_documentation(&ast_context, &symbol, true)
 											hover.range = symbol.range
-											hover.contents = write_field_hover_content(&ast_context, symbol, value, index)
+											hover.contents = write_field_hover_content(
+												&ast_context,
+												symbol,
+												value,
+												index,
+											)
 											return hover, true, true
 										}
 									}

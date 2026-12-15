@@ -3,13 +3,13 @@ package server
 import "base:intrinsics"
 import "base:runtime"
 
-import "core:os"
 import "core:fmt"
 import "core:log"
 import "core:mem/virtual"
 import "core:odin/ast"
 import "core:odin/parser"
 import "core:odin/tokenizer"
+import "core:os"
 import "core:path/filepath"
 import path "core:path/slashpath"
 import "core:strings"
@@ -385,31 +385,6 @@ document_refresh :: proc(document: ^Document, config: ^common.Config, writer: ^W
 	}
 
 	uri := common.create_uri(path, context.temp_allocator)
-
-	remove_diagnostics(.Syntax, uri.uri)
-	remove_diagnostics(.Unused, uri.uri)
-
-	if writer != nil && config.enable_parser_errors {
-		document.diagnosed_errors = true
-
-		for error, i in errors {
-			add_diagnostics(
-				.Syntax,
-				uri.uri,
-				Diagnostic {
-					range = common.Range {
-						start = common.Position{line = error.line - 1, character = 0},
-						end = common.Position{line = error.line, character = 0},
-					},
-					severity = DiagnosticSeverity.Error,
-					code = "Syntax",
-					message = error.message,
-				},
-			)
-		}
-
-		push_diagnostics(writer)
-	}
 
 	return .None
 }

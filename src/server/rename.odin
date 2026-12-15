@@ -10,34 +10,28 @@ import "src:common"
 
 get_rename :: proc(document: ^Document, new_text: string, position: common.Position) -> (WorkspaceEdit, bool) {
 	locations: []common.Location
-	found := false
-	if common.config.enable_compiler_semantics {
-		locations, found = semantics_references(document, position, current_file_only = false, include_declaration = true)
+	ast_context := make_ast_context(
+		document.ast,
+		document.imports,
+		document.package_name,
+		document.uri.uri,
+		document.fullpath,
+		context.temp_allocator,
+	)
+
+	position_context, ok := get_document_position_context(document, position, .Hover)
+	if !ok {
+		log.warn("Failed to get position context")
+		return {}, false
 	}
-	if !found {
-		ast_context := make_ast_context(
-			document.ast,
-			document.imports,
-			document.package_name,
-			document.uri.uri,
-			document.fullpath,
-			context.temp_allocator,
-		)
 
-		position_context, ok := get_document_position_context(document, position, .Hover)
-		if !ok {
-			log.warn("Failed to get position context")
-			return {}, false
-		}
+	ast_context.position_hint = position_context.hint
+	ast_context.current_package = ast_context.document_package
 
-		ast_context.position_hint = position_context.hint
-		ast_context.current_package = ast_context.document_package
+	get_globals(document.ast, &ast_context)
+	get_locals(&ast_context, &position_context)
 
-		get_globals(document.ast, &ast_context)
-		get_locals(&ast_context, &position_context)
-
-		locations, _ = resolve_references(document, &ast_context, &position_context)
-	}
+	locations, _ = resolve_references(document, &ast_context, &position_context)
 
 	changes := make(map[string][dynamic]TextEdit, 0, context.temp_allocator)
 
@@ -93,8 +87,13 @@ get_prepare_rename :: proc(document: ^Document, position: common.Position) -> (c
 }
 
 get_struct_field_type_position :: proc(
-	ast_context: ^AstContext, position_context: ^DocumentPositionContext, node: ^ast.Expr
-) -> (Symbol, bool) {
+	ast_context: ^AstContext,
+	position_context: ^DocumentPositionContext,
+	node: ^ast.Expr,
+) -> (
+	Symbol,
+	bool,
+) {
 	#partial switch v in node.derived {
 	case ^ast.Ident:
 		symbol := Symbol {
@@ -189,7 +188,7 @@ prepare_rename :: proc(
 	} else if position_context.bitset_type != nil {
 		if position_in_node(position_context.bitset_type.elem, position_context.position) {
 			symbol = Symbol {
-				range = common.get_token_range(position_context.bitset_type.elem, ast_context.file.src)
+				range = common.get_token_range(position_context.bitset_type.elem, ast_context.file.src),
 			}
 			return symbol, true
 		}
@@ -213,7 +212,7 @@ prepare_rename :: proc(
 		range := common.get_token_range(position_context.implicit_selector_expr, ast_context.file.src)
 		// Skip the `.`
 		range.start.character += 1
-		symbol = Symbol{
+		symbol = Symbol {
 			range = range,
 		}
 	} else if position_context.field_value != nil &&
@@ -221,7 +220,7 @@ prepare_rename :: proc(
 	   !is_expr_basic_lit(position_context.field_value.field) &&
 	   position_in_node(position_context.field_value.field, position_context.position) {
 		symbol = Symbol {
-			range = common.get_token_range(position_context.field_value.field, ast_context.file.src)
+			range = common.get_token_range(position_context.field_value.field, ast_context.file.src),
 		}
 	} else if position_context.selector_expr != nil {
 		if position_in_node(position_context.selector, position_context.position) &&
@@ -243,7 +242,7 @@ prepare_rename :: proc(
 		ident := position_context.identifier.derived.(^ast.Ident)
 
 		symbol = Symbol {
-			range = common.get_token_range(position_context.identifier^, ast_context.file.src)
+			range = common.get_token_range(position_context.identifier^, ast_context.file.src),
 		}
 	} else {
 		return

@@ -573,10 +573,6 @@ should_add_parens_snippet :: proc(
 		return false
 	}
 
-	if !config.enable_procedure_snippet {
-		return false
-	}
-
 	if position_context.call == nil {
 		return true
 	}
@@ -2956,18 +2952,6 @@ is_struct_field_hidden :: proc(
 	ast_context: ^AstContext,
 	config: ^common.Config,
 ) -> bool {
-	if strings.starts_with(name, "_") {
-		switch config.struct_fields_underscore_visibility {
-		case .None:
-			{}
-		case .Private_Package:
-			if ast_context.document_package != selector.pkg do return true
-		case .Private_File:
-			if ast_context.uri != selector.uri do return true
-
-		}
-	}
-
 	return false
 }
 
