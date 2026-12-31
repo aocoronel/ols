@@ -2413,25 +2413,34 @@ get_type_switch_completion :: proc(
 	return is_incomplete
 }
 
-get_core_insert_package_if_non_existent :: proc(ast_context: ^AstContext, pkg: string) -> (TextEdit, bool) {
-	builder := strings.builder_make(context.temp_allocator)
+/*
+	Returns the zero indexed line where a new import statement should be inserted.
 
+	The ast positions are one indexed, while the lsp positions are zero indexed.
+*/
+get_import_insert_line :: proc(ast_context: ^AstContext) -> int {
+	if len(ast_context.file.imports) > 0 {
+		first_import_line := max(int)
+		for import_decl in ast_context.file.imports {
+			first_import_line = min(first_import_line, import_decl.pos.line)
+		}
+
+		//the zero indexed line of the first import
+		return first_import_line - 1
+	}
+	//directly below the package declaration, the one indexed line number of the
+	//package declaration is the zero indexed line number of the line below it
+	return ast_context.file.pkg_decl.end.line
+}
+
+get_core_insert_package_if_non_existent :: proc(ast_context: ^AstContext, pkg: string) -> (TextEdit, bool) {
 	for imp in ast_context.imports {
 		if imp.base == pkg {
 			return {}, false
 		}
 	}
-
-	strings.write_string(&builder, fmt.tprintf("import \"core:%v\" \n", pkg))
-
-	return {
-			newText = strings.to_string(builder),
-			range = {
-				start = {line = ast_context.file.pkg_decl.end.line + 1, character = 0},
-				end = {line = ast_context.file.pkg_decl.end.line + 1, character = 0},
-			},
-		},
-		true
+	import_edit := get_import_edit(ast_context, "core", pkg)
+	return import_edit, true
 }
 
 get_range_from_selection_start_to_dot :: proc(position_context: ^DocumentPositionContext) -> (common.Range, bool) {
@@ -2444,13 +2453,76 @@ get_range_from_selection_start_to_dot :: proc(position_context: ^DocumentPositio
 	return {}, false
 }
 
+Completion_Ranges :: struct {
+	remove:  common.Range, //the selector and the operator that follows it
+	replace: common.Range, //the text that was typed after the operator
+}
+
+get_selector_completion_ranges :: proc(
+	position_context: ^DocumentPositionContext,
+) -> (
+	ranges: Completion_Ranges,
+	ok: bool,
+) {
+	if position_context.selector == nil {
+		return {}, false
+	}
+
+	src := transmute([]u8)position_context.file.src
+	cursor := position_context.position
+
+	if cursor < 0 || cursor > len(src) {
+		return {}, false
+	}
+
+	selector_end := position_context.selector.end.offset
+
+	// The cursor has to be behind the selector, otherwise the completion is
+	// not for the selector.
+	if cursor <= selector_end {
+		return {}, false
+	}
+
+	//The text that was typed after the operator. It never reaches behind the
+	//selector, in that case the completion is not for the selector.
+	word_start, word_end := cursor, cursor
+
+	for word_start > selector_end {
+		r, width := utf8.decode_last_rune(src[:word_start])
+		if width == 0 || (!tokenizer.is_letter(r) && !tokenizer.is_digit(r)) do break
+		word_start -= width
+	}
+
+	for word_end < len(src) {
+		r, width := utf8.decode_rune(src[word_end:])
+		if width == 0 || (!tokenizer.is_letter(r) && !tokenizer.is_digit(r)) do break
+		word_end += width
+	}
+
+	cursor_position := common.get_relative_token_position(cursor, src, 0)
+
+	start_character :=
+		cursor_position.character - common.get_character_offset_u8_to_u16(cursor - word_start, src[word_start:cursor])
+	end_character :=
+		cursor_position.character + common.get_character_offset_u8_to_u16(word_end - cursor, src[cursor:word_end])
+
+	selector_range := common.get_token_range(position_context.selector, position_context.file.src)
+
+	return Completion_Ranges {
+			remove = {start = selector_range.start, end = {line = cursor_position.line, character = start_character}},
+			replace = {
+				start = {line = cursor_position.line, character = start_character},
+				end = {line = cursor_position.line, character = end_character},
+			},
+		},
+		true
+}
+
 /*
-	Returns the one based indexed line of the bottom most declaration, comment or import in the file,
-	and whether that line is an import.
+	Returns the one based indexed line of the bottom most declaration, comment or import in the file.
 */
-find_most_bottom_line_number :: proc(ast_context: ^AstContext) -> (int, bool) {
+find_most_bottom_line_number :: proc(ast_context: ^AstContext) -> int {
 	most_bottom_line := 0
-	is_import := false
 	for decl in ast_context.file.decls {
 		most_bottom_line = max(decl.end.line, most_bottom_line)
 	}
@@ -2460,13 +2532,45 @@ find_most_bottom_line_number :: proc(ast_context: ^AstContext) -> (int, bool) {
 	}
 
 	for import_node in ast_context.file.imports {
-		if import_node.end.line >= most_bottom_line {
-			most_bottom_line = import_node.end.line
-			is_import = true
-		}
+		most_bottom_line = max(import_node.end.line, most_bottom_line)
 	}
 
-	return most_bottom_line, is_import
+	return most_bottom_line
+}
+
+/*
+	Returns the text edit that adds an import statement.
+*/
+get_import_edit :: proc(ast_context: ^AstContext, collection, pkg: string) -> TextEdit {
+	insert_line := get_import_insert_line(ast_context)
+	return {
+		range = {start = {line = insert_line, character = 0}, end = {line = insert_line, character = 0}},
+		newText = fmt.tprintf("import \"%v:%v\"\n", collection, pkg),
+	}
+}
+
+/*
+	Returns the text edit that adds an import statement at the bottom of the file.
+*/
+get_import_to_bottom_edit :: proc(ast_context: ^AstContext, collection, pkg: string) -> TextEdit {
+	most_bottom_line := find_most_bottom_line_number(ast_context)
+	most_bottom_line -= 1 //go to zero based indexing
+
+	//the package declaration is always there, so this is always a line of the file
+	insert_line := max(most_bottom_line, ast_context.file.pkg_decl.end.line - 1)
+
+	insert_col := 0
+	if col, ok := common.get_last_column(insert_line, transmute([]u8)ast_context.file.src); ok {
+		insert_col = col
+	}
+
+	return {
+		range = {
+			start = {line = insert_line, character = insert_col},
+			end = {line = insert_line, character = insert_col},
+		},
+		newText = fmt.tprintf("\nimport \"%v:%v\"", collection, pkg),
+	}
 }
 
 append_non_imported_packages :: proc(
@@ -2483,7 +2587,7 @@ append_non_imported_packages :: proc(
 	i := len(items)
 	for collection, pkgs in build_cache.pkg_aliases {
 		for pkg in pkgs {
-			fullpath := path.join({config.collections[collection], pkg})
+			fullpath := path.join({config.collections[collection], pkg}, context.temp_allocator)
 			found := false
 
 			for doc_pkg in ast_context.imports {
@@ -2498,14 +2602,14 @@ append_non_imported_packages :: proc(
 				import_edit: TextEdit
 
 				if config.enable_add_import_to_bottom {
-					most_bottom_line, is_import := find_most_bottom_line_number(ast_context)
+					most_bottom_line := find_most_bottom_line_number(ast_context)
 
 					import_edit = TextEdit {
 						range = {
 							start = {line = most_bottom_line, character = 0},
 							end = {line = most_bottom_line, character = 0},
 						},
-						newText = is_import ? fmt.tprintf("import \"%v:%v\"\n", collection, pkg) : fmt.tprintf("\nimport \"%v:%v\"", collection, pkg),
+						newText = fmt.tprintf("import \"%v:%v\"\n", collection, pkg),
 					}
 				} else {
 					import_edit = TextEdit {
@@ -2594,7 +2698,7 @@ append_magic_map_completion :: proc(
 	symbol: Symbol,
 	results: ^[dynamic]CompletionResult,
 ) {
-	range, ok := get_range_from_selection_start_to_dot(position_context)
+	ranges, ok := get_selector_completion_ranges(position_context)
 
 	if !ok {
 		return
@@ -2610,13 +2714,8 @@ append_magic_map_completion :: proc(
 		append(results, CompletionResult{completion_item = item})
 	}
 
-	remove_range := common.Range {
-		start = range.start,
-		end   = range.end,
-	}
-
 	remove_edit := TextEdit {
-		range   = remove_range,
+		range   = ranges.remove,
 		newText = "",
 	}
 
@@ -2639,7 +2738,7 @@ append_magic_map_completion :: proc(
 			additionalTextEdits = additionalTextEdits,
 			textEdit = TextEdit {
 				newText = fmt.tprintf("for ${{1:k}}, ${{2:v}} in %v {{\n\t$0 \n}}", dereferenced_symbol_str),
-				range = {start = range.end, end = range.end},
+				range = ranges.replace,
 			},
 			insertTextFormat = .Snippet,
 			InsertTextMode = .adjustIndentation,
@@ -2656,7 +2755,7 @@ append_magic_map_completion :: proc(
 			label = "len",
 			kind = .Function,
 			detail = "len",
-			textEdit = TextEdit{newText = text, range = {start = range.end, end = range.end}},
+			textEdit = TextEdit{newText = text, range = ranges.replace},
 			additionalTextEdits = additionalTextEdits,
 		}
 
@@ -2671,7 +2770,7 @@ append_magic_map_completion :: proc(
 			label = "cap",
 			kind = .Function,
 			detail = "cap",
-			textEdit = TextEdit{newText = text, range = {start = range.end, end = range.end}},
+			textEdit = TextEdit{newText = text, range = ranges.replace},
 			additionalTextEdits = additionalTextEdits,
 		}
 
@@ -2693,10 +2792,7 @@ append_magic_map_completion :: proc(
 			label = name,
 			kind = .Function,
 			detail = name,
-			textEdit = TextEdit {
-				newText = fmt.tprintf("%s(%v)", name, ptr_symbol_str),
-				range = {start = range.end, end = range.end},
-			},
+			textEdit = TextEdit{newText = fmt.tprintf("%s(%v)", name, ptr_symbol_str), range = ranges.replace},
 			additionalTextEdits = additionalTextEdits,
 		}
 
@@ -2711,10 +2807,7 @@ append_magic_map_completion :: proc(
 			kind = .Function,
 			detail = name,
 			additionalTextEdits = additionalTextEdits,
-			textEdit = TextEdit {
-				newText = fmt.tprintf("%s(%v, $0)", name, ptr_symbol_str),
-				range = {start = range.end, end = range.end},
-			},
+			textEdit = TextEdit{newText = fmt.tprintf("%s(%v, $0)", name, ptr_symbol_str), range = ranges.replace},
 			insertTextFormat = .Snippet,
 			InsertTextMode = .adjustIndentation,
 		}
@@ -2725,6 +2818,10 @@ append_magic_map_completion :: proc(
 
 get_expression_string_from_position_context :: proc(position_context: ^DocumentPositionContext) -> string {
 	src := position_context.file.src
+	if position_context.selector != nil {
+		return src[position_context.selector.pos.offset:position_context.selector.end.offset]
+	}
+
 	if position_context.call != nil {
 		if call_expr, ok := position_context.call.derived.(^ast.Call_Expr); ok {
 			if position_in_node(call_expr.expr, position_context.position) {
@@ -2732,10 +2829,6 @@ get_expression_string_from_position_context :: proc(position_context: ^DocumentP
 			}
 		}
 
-	}
-
-	if position_context.selector != nil {
-		return src[position_context.selector.pos.offset:position_context.selector.end.offset]
 	}
 
 	if position_context.field != nil {
@@ -2756,19 +2849,14 @@ append_magic_array_like_completion :: proc(
 		return
 	}
 
-	range, ok := get_range_from_selection_start_to_dot(position_context)
+	ranges, ok := get_selector_completion_ranges(position_context)
 
 	if !ok {
 		return
 	}
 
-	remove_range := common.Range {
-		start = range.start,
-		end   = range.end,
-	}
-
 	remove_edit := TextEdit {
-		range   = remove_range,
+		range   = ranges.remove,
 		newText = "",
 	}
 
@@ -2790,7 +2878,7 @@ append_magic_array_like_completion :: proc(
 			label = "len",
 			kind = .Function,
 			detail = "len",
-			textEdit = TextEdit{newText = text, range = {start = range.end, end = range.end}},
+			textEdit = TextEdit{newText = text, range = ranges.replace},
 			additionalTextEdits = additionalTextEdits,
 		}
 
@@ -2806,7 +2894,7 @@ append_magic_array_like_completion :: proc(
 			additionalTextEdits = additionalTextEdits,
 			textEdit = TextEdit {
 				newText = fmt.tprintf("for i in %v {{\n\t$0 \n}}", dereferenced_symbol_str),
-				range = {start = range.end, end = range.end},
+				range = ranges.replace,
 			},
 			insertTextFormat = .Snippet,
 			InsertTextMode = .adjustIndentation,
@@ -2828,7 +2916,7 @@ append_magic_array_like_completion :: proc(
 			label = "cap",
 			kind = .Function,
 			detail = "cap",
-			textEdit = TextEdit{newText = text, range = {start = range.end, end = range.end}},
+			textEdit = TextEdit{newText = text, range = ranges.replace},
 			additionalTextEdits = additionalTextEdits,
 		}
 
@@ -2860,10 +2948,7 @@ append_magic_array_like_completion :: proc(
 			label = name,
 			kind = .Function,
 			detail = name,
-			textEdit = TextEdit {
-				newText = fmt.tprintf("%s(%v)", name, ptr_symbol_str),
-				range = {start = range.end, end = range.end},
-			},
+			textEdit = TextEdit{newText = fmt.tprintf("%s(%v)", name, ptr_symbol_str), range = ranges.replace},
 			additionalTextEdits = additionalTextEdits,
 		}
 
@@ -2891,10 +2976,7 @@ append_magic_array_like_completion :: proc(
 			kind = .Function,
 			detail = name,
 			additionalTextEdits = additionalTextEdits,
-			textEdit = TextEdit {
-				newText = fmt.tprintf("%s(%v, $0)", name, ptr_symbol_str),
-				range = {start = range.end, end = range.end},
-			},
+			textEdit = TextEdit{newText = fmt.tprintf("%s(%v, $0)", name, ptr_symbol_str), range = ranges.replace},
 			insertTextFormat = .Snippet,
 			InsertTextMode = .adjustIndentation,
 		}
@@ -2908,19 +2990,14 @@ append_magic_union_completion :: proc(
 	receiver: string,
 	items: ^[dynamic]CompletionResult,
 ) {
-	range, ok := get_range_from_selection_start_to_dot(position_context)
+	ranges, ok := get_selector_completion_ranges(position_context)
 
 	if !ok {
 		return
 	}
 
-	remove_range := common.Range {
-		start = range.start,
-		end   = range.end,
-	}
-
 	remove_edit := TextEdit {
-		range   = remove_range,
+		range   = ranges.remove,
 		newText = "",
 	}
 
@@ -2936,7 +3013,7 @@ append_magic_union_completion :: proc(
 			additionalTextEdits = additionalTextEdits,
 			textEdit = TextEdit {
 				newText = fmt.tprintf("switch v in %v {{\n\t$0 \n}}", receiver),
-				range = {start = range.end, end = range.end},
+				range = ranges.replace,
 			},
 			insertTextFormat = .Snippet,
 			InsertTextMode = .adjustIndentation,

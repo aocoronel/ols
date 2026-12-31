@@ -818,6 +818,11 @@ CallArg :: struct {
 
 // Returns false if any of the arguments fail to resolve
 expand_call_args :: proc(ast_context: ^AstContext, call: ^ast.Call_Expr) -> ([]CallArg, bool) {
+	old_current_package := ast_context.current_package
+	defer {
+		ast_context.current_package = old_current_package
+	}
+
 	results := make([dynamic]CallArg, context.temp_allocator)
 	if call == nil {
 		return results[:], true
@@ -1547,7 +1552,11 @@ get_proc_return_types :: proc(
 		if call, ok := ret.derived.(^ast.Call_Expr); ok {
 			symbol := Symbol{}
 			if ok := internal_resolve_type_expression(ast_context, call.expr, &symbol); ok {
-				return get_proc_return_types(ast_context, symbol, call, true)
+				if _, is_basic_type := symbol.value.(SymbolBasicValue); is_basic_type {
+					ret = call.expr
+				} else {
+					return get_proc_return_types(ast_context, symbol, call, true)
+				}
 			}
 		}
 		append(&return_types, ret)
@@ -2170,6 +2179,8 @@ internal_resolve_type_expression :: proc(ast_context: ^AstContext, node: ^ast.Ex
 		}
 		ok = internal_resolve_type_expression(ast_context, v.y, out)
 		return ok
+	case ^ast.Bad_Expr:
+		return false
 	case:
 		log.warnf("default node kind, internal_resolve_type_expression: %v", v)
 	}
@@ -2352,6 +2363,11 @@ resolve_index_expr :: proc(ast_context: ^AstContext, index_expr: ^ast.Index_Expr
 
 resolve_selector_call_expr :: proc(ast_context: ^AstContext, v: ^ast.Selector_Call_Expr) -> (Symbol, bool) {
 	selector := Symbol{}
+	old_use_locals := ast_context.use_locals
+	defer {
+		ast_context.use_locals = old_use_locals
+	}
+
 	if ok := internal_resolve_type_expression(ast_context, v.expr, &selector); ok {
 		ast_context.use_locals = false
 
@@ -2719,8 +2735,12 @@ resolve_symbol_proc_first_return_symbol :: proc(ast_context: ^AstContext, symbol
 	return {}, false
 }
 
-resolve_type_identifier :: proc(ast_context: ^AstContext, node: ast.Ident) -> (Symbol, bool) {
-	return internal_resolve_type_identifier(ast_context, node)
+resolve_type_identifier :: proc(
+	ast_context: ^AstContext,
+	node: ast.Ident,
+	using_receiver: ^^ast.Expr = nil,
+) -> (Symbol, bool) {
+	return internal_resolve_type_identifier(ast_context, node, using_receiver)
 }
 
 lookup_document_import :: proc(ast_context: ^AstContext, fullpath, name: string) -> (Package, bool) {
@@ -2735,7 +2755,11 @@ lookup_document_import :: proc(ast_context: ^AstContext, fullpath, name: string)
 	return {}, false
 }
 
-internal_resolve_type_identifier :: proc(ast_context: ^AstContext, node: ast.Ident) -> (Symbol, bool) {
+internal_resolve_type_identifier :: proc(
+	ast_context: ^AstContext,
+	node: ast.Ident,
+	using_receiver: ^^ast.Expr = nil,
+) -> (Symbol, bool) {
 
 	spall.trace(#procedure, node.name)
 
@@ -2785,6 +2809,9 @@ internal_resolve_type_identifier :: proc(ast_context: ^AstContext, node: ast.Ide
 	}
 
 	if local, ok := get_local(ast_context^, node); ok && (ast_context.use_locals || local.local_global) {
+		if using_receiver != nil {
+			using_receiver^ = local.using_receiver
+		}
 		return resolve_local_identifier(ast_context, node, &local)
 	}
 
@@ -2969,6 +2996,13 @@ resolve_local_identifier :: proc(
 		return {}, false
 	}
 
+	old_current_package := ast_context.current_package
+	old_use_locals := ast_context.use_locals
+	defer {
+		ast_context.current_package = old_current_package
+		ast_context.use_locals = old_use_locals
+	}
+
 	if local.pkg != "" {
 		ast_context.current_package = local.pkg
 	}
@@ -3021,6 +3055,11 @@ resolve_global_identifier :: proc(
 	symbol: Symbol,
 	ok: bool,
 ) {
+	old_use_locals := ast_context.use_locals
+	defer {
+		ast_context.use_locals = old_use_locals
+	}
+
 	ast_context.use_locals = false
 
 	symbol, ok = resolve_identifier_expr(
@@ -3454,14 +3493,16 @@ resolve_implicit_selector :: proc(
 ) {
 	if position_context.binary != nil {
 		if position_in_node(position_context.binary, position_context.position) {
-			// We resolve whichever is not the implicit_selector
-			if implicit, ok := position_context.binary.left.derived.(^ast.Implicit_Selector_Expr); ok {
-				if result, ok := resolve_type_expression(ast_context, position_context.binary.right); ok {
+			// We resolve whichever is not the implicit_selector (if any, consider `.A ..= .B`)
+			if implicit, ok := position_context.binary.left.derived.(^ast.Implicit_Selector_Expr); !ok {
+				if result, ok := resolve_type_expression(ast_context, position_context.binary.left); ok {
 					return result, true
 				}
 			}
-			if result, ok := resolve_type_expression(ast_context, position_context.binary.left); ok {
-				return result, true
+			if implicit, ok := position_context.binary.right.derived.(^ast.Implicit_Selector_Expr); !ok {
+				if result, ok := resolve_type_expression(ast_context, position_context.binary.right); ok {
+					return result, true
+				}
 			}
 		}
 	}

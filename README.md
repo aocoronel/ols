@@ -22,7 +22,15 @@ In order for `ols` to find symbols for builtin types and procedures, the `builti
 
 ### Configuration
 
-Example of `ols.json`.
+In order for the language server to index your files, it must know about your collections.
+
+To do that you can configure ols via an `ols.json` (or `ols.jsonc`) file (it should be located at the root of your workspace).
+
+Or you can provide the configuration via your editor of choice.
+
+
+Example of `ols.json`:
+
 
 ```json
 {
@@ -42,6 +50,7 @@ Example of `ols.json`.
 
 Options:
 
+<<<<<<< HEAD
 - `enable_format`: removed.
 - `enable_hover`: Enables hover feature. _(Always enabled)_
 - `enable_hover_layout`: Show the memory layout (size, alignment, field offsets and padding) of types on hover. Computed by ols from the resolved types, for the configured `profile` arch. This feature is experimental and the reported layout may not always match the compiler. _(Always enabled)_
@@ -59,6 +68,8 @@ Options:
 - `enable_inlay_hints_default_params`: removed.
 - `enable_inlay_hints_implicit_return`: removed.
 - `enable_inlay_hints_optional_result`: removed.
+- `enable_inlay_hints_variable_types`: removed.
+- `enable_inlay_hints_using`: removed.
 - `enable_semantic_tokens`: removed.
 - `enable_snippets`: removed.
 - `enable_procedure_snippet`: removed.
@@ -70,6 +81,7 @@ Options:
 - `enable_checker_workspace_diagnostics`: removed.
 - `enable_auto_import`: Automatically import packages that aren't in your import on completion. _(Always enabled)_
 - `enable_auto_import_skip_hidden_paths`: Skip hidden directories when discovering packages for auto-import. _(Always enabled)_
+- `enable_add_import_to_bottom`: Imports are append to end of the file. *(Configurable)*
 - `enable_comp_lit_signature_help`: Provide signature help for comp lits such as when instantiating structs. Will not display correctly on some editors such as vscode. _(Always enabled)_
 - `enable_comp_lit_signature_help_use_docs`: Put signature help for comp lits in the documentation. This will allow it to be rendered nicely using markdown in editors that render the label without colour on one line. _(Always enabled)_
 - `enable_code_action_invert_if`: removed.
@@ -84,6 +96,11 @@ Options:
 - `verbose`: Logs warnings instead of just errors. _(Configurable)_
 - `profile`: What profile to currently use. _(Configurable)_
 - `profiles`: List of different profiles that describe the environment ols is running under. This allows you to define different operating systems, architectures and defines for `ols` to use during development, easily switching between them using the `profile` configuration. _(Configurable)_
+
+	- `profiles[].exclude_path`: Excludes workspace-symbol from search if package matches the list. Paths are relative to the workspace root.\
+	  `foo/bar` excludes only that directory;\
+	  `foo/bar/**` excludes base directory and it's descendants;\
+	  `foo/bar/*` excludes only descendants, including nested ones, but not the base directory.
 
 ### Odinfmt configurations
 

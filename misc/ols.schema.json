@@ -1,5 +1,7 @@
 {
 	"$schema": "http://json-schema.org/draft-07/schema#",
+	"allowComments": true,
+	"allowTrailingCommas": true,
 	"type": "object",
 	"properties": {
 		"collections": {
@@ -98,6 +100,16 @@
 		"enable_inlay_hints_optional_result": {
 			"type": "boolean",
 			"description": "Adds inlay hints for unhandled optional result value. (#optional_ok and #optional_allocator_error)",
+			"default": false
+		},
+		"enable_inlay_hints_variable_types": {
+			"type": "boolean",
+			"description": "Turn on inlay hints for inferred variable and constant types.",
+			"default": false
+		},
+		"enable_inlay_hints_using": {
+			"type": "boolean",
+			"description": "Show the receiver prefix on implicit field accesses introduced by using statements, declarations, or procedure parameters.",
 			"default": false
 		},
 		"enable_procedure_snippet": {

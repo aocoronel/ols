@@ -271,7 +271,7 @@ resolve_binary_expr :: proc(binary: ^ast.Binary_Expr, data: ^FileResolveData) {
 }
 
 @(private = "file")
-resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
+resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData, allow_using_prefix := true) {
 	if node == nil {
 		return
 	}
@@ -299,10 +299,14 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 				}
 			}
 		} else {
-			if symbol, ok := resolve_type_identifier(data.ast_context, n^); ok {
+			using_receiver: ^ast.Expr
+			if symbol, ok := resolve_type_identifier(
+				data.ast_context, n^, allow_using_prefix ? &using_receiver : nil,
+			); ok {
 				data.symbols[cast(uintptr)node] = SymbolAndNode {
-					node   = n,
-					symbol = symbol,
+					node           = n,
+					symbol         = symbol,
+					using_receiver = using_receiver,
 				}
 			}
 		}
@@ -377,7 +381,7 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 			old := data.ast_context.use_imports
 			data.ast_context.use_imports = false
 			defer data.ast_context.use_imports = old
-			resolve_node(n.field, data)
+			resolve_node(n.field, data, allow_using_prefix = false)
 		}
 
 
@@ -404,7 +408,7 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 			}
 			resolve_node(n.value, data)
 		} else {
-			resolve_node(n.field, data)
+			resolve_node(n.field, data, allow_using_prefix = false)
 			resolve_node(n.value, data)
 		}
 	case ^ast.Proc_Lit:
@@ -423,16 +427,11 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 		append(&data.position_context.functions, data.position_context.function)
 
 		resolve_node(n.body, data)
-	case ^ast.Unroll_Range_Stmt:
-		local_scope(data, n)
-		resolve_node(n.val0, data)
-		resolve_node(n.val1, data)
-		resolve_node(n.expr, data)
-		resolve_node(n.body, data)
 	case ^ast.For_Stmt:
 		local_scope(data, n)
 		add_label(n.label, data)
 		resolve_node(n.init, data)
+		resolve_nodes(n.unroll_args, data)
 		resolve_node(n.cond, data)
 		resolve_node(n.post, data)
 		resolve_node(n.body, data)
@@ -440,7 +439,8 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 		local_scope(data, n)
 		add_label(n.label, data)
 		resolve_node(n.init, data)
-		resolve_nodes(n.vals, data)
+		resolve_nodes(n.unroll_args, data)
+		resolve_nodes(n.vals, data, allow_using_prefix = false)
 		resolve_node(n.expr, data)
 		resolve_node(n.body, data)
 	case ^ast.Switch_Stmt:
@@ -601,7 +601,7 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 
 		reset_position_context(data.position_context)
 		resolve_nodes(n.attributes[:], data)
-		resolve_nodes(n.names, data)
+		resolve_nodes(n.names, data, allow_using_prefix = false)
 		resolve_node(n.type, data)
 		resolve_nodes(n.values, data)
 	case ^ast.Package_Decl:
@@ -613,13 +613,13 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 		resolve_node(n.body, data)
 	case ^ast.Foreign_Import_Decl:
 		resolve_nodes(n.attributes[:], data)
-		resolve_node(n.name, data)
+		resolve_node(n.name, data, allow_using_prefix = false)
 	case ^ast.Proc_Group:
 		resolve_nodes(n.args, data)
 	case ^ast.Attribute:
 		resolve_nodes(n.elems, data)
 	case ^ast.Field:
-		resolve_nodes(n.names, data)
+		resolve_nodes(n.names, data, allow_using_prefix = false)
 		resolve_node(n.type, data)
 		resolve_node(n.default_value, data)
 	case ^ast.Field_List:
@@ -748,7 +748,7 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 		resolve_node(n.backing_type, data)
 		resolve_nodes(n.fields, data)
 	case ^ast.Bit_Field_Field:
-		resolve_node(n.name, data)
+		resolve_node(n.name, data, allow_using_prefix = false)
 		resolve_node(n.type, data)
 		resolve_node(n.bit_size, data)
 		if data.flag != .None {
@@ -770,9 +770,9 @@ resolve_node :: proc(node: ^ast.Node, data: ^FileResolveData) {
 }
 
 @(private = "file")
-resolve_nodes :: proc(array: []$T/^ast.Node, data: ^FileResolveData) {
+resolve_nodes :: proc(array: []$T/^ast.Node, data: ^FileResolveData, allow_using_prefix := true) {
 	for elem in array {
-		resolve_node(elem, data)
+		resolve_node(elem, data, allow_using_prefix)
 	}
 }
 

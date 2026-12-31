@@ -1111,7 +1111,11 @@ visit_stmt :: proc(
 		if count := len(v.body); count > 0 {
 			set_source_position(p, v.body[0].pos)
 			if count == 1 && p.config.inline_single_stmt_case {
-				document = group(nest(cons_with_opl(document, nest(visit_stmt(p, v.body[0])))))
+				if block, ok := v.body[0].derived.(^ast.Block_Stmt); ok && !block.uses_do {
+					document = cons_with_nopl(document, visit_stmt(p, v.body[0]))
+				} else {
+					document = group(nest(cons_with_opl(document, nest(visit_stmt(p, v.body[0])))))
+				}
 			} else {
 				document = cons(document, nest(cons(newline(1), visit_block_stmts(p, v.body))))
 			}
@@ -1161,6 +1165,10 @@ visit_stmt :: proc(
 			document = cons(document, visit_expr(p, v.label), text(":"), break_with_space())
 		}
 
+		if v.unroll_args != nil && len(v.unroll_args) > 0 {
+			document = visit_unroll_prefix(p, document, v.unroll_args)
+		}
+
 		for_document := text("for")
 
 		if v.init != nil {
@@ -1196,31 +1204,6 @@ visit_stmt :: proc(
 		if !p.config.convert_do {
 			document = enforce_fit_if_do(v.body, document)
 		}
-	case ^ast.Unroll_Range_Stmt:
-		if v.label != nil {
-			document = cons(document, visit_expr(p, v.label), text(":"), break_with_space())
-		}
-
-		document = cons(document, text("#unroll"))
-		document = cons_with_nopl(document, text("for"))
-
-		document = cons_with_nopl(document, visit_expr(p, v.val0))
-
-		if v.val1 != nil {
-			document = cons(document, cons_with_opl(text(","), visit_expr(p, v.val1)))
-		}
-
-		document = cons_with_nopl(document, text("in"))
-
-		document = cons_with_nopl(document, visit_expr(p, v.expr))
-
-		set_source_position(p, v.body.pos)
-		document = cons_with_nopl(document, visit_stmt(p, v.body))
-		set_source_position(p, v.body.end)
-
-		if !p.config.convert_do {
-			document = enforce_fit_if_do(v.body, document)
-		}
 	case ^ast.Range_Stmt:
 		if v.label != nil {
 			document = cons(document, visit_expr(p, v.label), text(":"), break_with_space())
@@ -1228,6 +1211,10 @@ visit_stmt :: proc(
 
 		if v.reverse {
 			document = cons(document, text("#reverse"), break_with_no_newline())
+		}
+
+		if v.unroll {
+			document = visit_unroll_prefix(p, document, v.unroll_args)
 		}
 
 		range_document := text("for")
@@ -1433,6 +1420,17 @@ contains_do_in_expression :: proc(p: ^Printer, expr: ^ast.Expr) -> bool {
 	ast.walk(&visit, expr)
 
 	return found_do
+}
+
+@(private)
+visit_unroll_prefix :: proc(p: ^Printer, document: ^Document, args: []^ast.Expr) -> ^Document {
+	document := document
+	document = cons(document, text("#unroll"))
+	if len(args) > 0 {
+		document = cons(document, text("("), visit_exprs(p, args, {}), text(")"))
+	}
+	document = cons(document, break_with_no_newline())
+	return document
 }
 
 @(private)
@@ -2163,6 +2161,10 @@ visit_struct_field_list :: proc(p: ^Printer, list: ^ast.Field_List, options := L
 			document = cons(document, text("#subtype"), break_with_no_newline())
 		}
 
+		if .Soa_Split in field.flags {
+			document = cons(document, text("#soa_split"), break_with_no_newline())
+		}
+
 		name_options := List_Options{.Add_Comma}
 
 		if (.Enforce_Newline in options) {
@@ -2238,6 +2240,12 @@ visit_proc_tags :: proc(p: ^Printer, proc_tags: ast.Proc_Tags) -> ^Document {
 
 	if .Optional_Allocator_Error in proc_tags {
 		document = cons_with_opl(document, text("#optional_allocator_error"))
+	}
+	if .Type_Assert in proc_tags {
+		document = cons_with_opl(document, text("#type_assert"))
+	}
+	if .No_Type_Assert in proc_tags {
+		document = cons_with_opl(document, text("#no_type_assert"))
 	}
 
 	return group(cons_with_nopl(if_break("\\"), document))
@@ -2627,6 +2635,9 @@ get_struct_field_name_width :: proc(field: ^ast.Field) -> int {
 	}
 	if .Subtype in field.flags {
 		width += 9 // "#subtype "
+	}
+	if .Soa_Split in field.flags {
+		width += 11 // "#soa_split "
 	}
 
 	return width
